@@ -361,7 +361,14 @@ describe('ApprovalQueueService.updateStatus email notifications', () => {
   test('APPROVE that jumps past waiting tasks marks only those tasks Skipped', async () => {
     // Same shape as GPR accepted: PO PIC In Progress (3) -> Document Check (7) passes Vendor Disagreed,
     // Issue GPR B and Issue GPR C. Here the jump is MD (3) -> PO Mgr (6) past two waiting tasks.
-    const bypassedA = { ...nextApproverStep, REQUEST_APPROVAL_STEP_ID: 21, WORKFLOW_STEP_MASTER_ID: 300, STEP_ORDER: 4, STEP_CODE: 'VENDOR_DISAGREED', DESCRIPTION: 'Vendor Disagreed' }
+    const bypassedA = {
+      ...nextApproverStep,
+      REQUEST_APPROVAL_STEP_ID: 21,
+      WORKFLOW_STEP_MASTER_ID: 300,
+      STEP_ORDER: 4,
+      STEP_CODE: 'VENDOR_DISAGREED',
+      DESCRIPTION: 'Vendor Disagreed',
+    }
     const bypassedB = { ...nextApproverStep, REQUEST_APPROVAL_STEP_ID: 22, WORKFLOW_STEP_MASTER_ID: 301, STEP_ORDER: 5, STEP_CODE: 'ISSUE_GPR_B', DESCRIPTION: 'Issue GPR B' }
     const target = { ...nextApproverStep, REQUEST_APPROVAL_STEP_ID: 23, STEP_ORDER: 6 }
     const later = { ...nextApproverStep, REQUEST_APPROVAL_STEP_ID: 24, WORKFLOW_STEP_MASTER_ID: 305, STEP_ORDER: 7, STEP_CODE: 'PO_GM_APPROVAL', DESCRIPTION: 'PO GM Approval' }
