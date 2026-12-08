@@ -52,8 +52,9 @@ type SectionOptions = {
 
 type LayoutOptions = {
   preheader: string
-  statusEn: string
-  statusTh: string
+  // Leave both out to show no status pill above the request number.
+  statusEn?: string
+  statusTh?: string
   requestNumber: unknown
   heroExtra?: string
   sections: string[]
@@ -227,8 +228,8 @@ const renderSection = (options: SectionOptions) => {
   return `
     <tr>
       <td style="padding: 24px 32px 8px 32px; font-family: ${FONT};">
-        ${renderSectionLabel(options.label)}
-        <div style="font-size: 17px; font-weight: 700; line-height: 1.4; color: ${COLOR.text}; margin: 16px 0 10px 0;">${options.headline}</div>
+        ${options.label ? renderSectionLabel(options.label) : ''}
+        <div style="font-size: 17px; font-weight: 700; line-height: 1.4; color: ${COLOR.text}; margin: ${options.label ? '16px' : '8px'} 0 10px 0;">${options.headline}</div>
         <p style="margin: 0 0 8px 0; font-size: 14px; line-height: ${lineHeight}; color: ${COLOR.text};">${options.greeting}</p>
         <p style="margin: 0 0 16px 0; font-size: 14px; line-height: ${lineHeight}; color: ${COLOR.text};">${options.message}</p>
         ${options.reason || ''}
@@ -239,8 +240,9 @@ const renderSection = (options: SectionOptions) => {
     </tr>`
 }
 
-const englishSection = (options: Omit<SectionOptions, 'label' | 'thai'>) => renderSection({ ...options, label: 'ENGLISH' })
-const thaiSection = (options: Omit<SectionOptions, 'label' | 'thai'>) => renderSection({ ...options, label: 'ภาษาไทย', thai: true })
+// Neither section has a label: the divider between them separates English from Thai.
+const englishSection = (options: Omit<SectionOptions, 'label' | 'thai'>) => renderSection({ ...options, label: '' })
+const thaiSection = (options: Omit<SectionOptions, 'label' | 'thai'>) => renderSection({ ...options, label: '', thai: true })
 
 const renderDivider = () => `
   <tr>
@@ -249,14 +251,13 @@ const renderDivider = () => `
     </td>
   </tr>`
 
-const renderHero = (statusEn: string, statusTh: string, requestNumber: unknown, extra = '') => `
+const renderHero = (statusEn: string | undefined, statusTh: string | undefined, requestNumber: unknown, extra = '') => `
   <tr>
     <td style="padding: 28px 32px 8px 32px; font-family: ${FONT};">
-      ${renderStatusLabel(statusEn, statusTh)}
-      <div style="margin: 16px 0 0 0; font-size: 12px; color: ${COLOR.muted};">Request No. / เลขที่คำขอ</div>
+      ${statusEn ? renderStatusLabel(statusEn, statusTh || '') : ''}
+      <div style="margin: ${statusEn ? '16px' : '0'} 0 0 0; font-size: 12px; color: ${COLOR.muted};">Request No.</div>
       <div style="font-size: 22px; font-weight: 700; line-height: 1.3; color: ${COLOR.text}; letter-spacing: 0.3px;">${text(requestNumber)}</div>
       ${extra}
-      <div style="margin: 14px 0 0 0; font-size: 12px; color: ${COLOR.muted};">English version first &middot; ฉบับภาษาไทยอยู่ด้านล่าง</div>
     </td>
   </tr>`
 
@@ -273,7 +274,7 @@ const renderSignature = (name: unknown, ext: unknown, role: string) => {
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-collapse: collapse;">
           <tr>
             <td style="border-top: 1px solid ${COLOR.line}; padding: 16px 0 0 0; font-size: 13px; line-height: 1.6; color: ${COLOR.text};">
-              <div style="color: ${COLOR.muted};">Best regards &middot; ขอแสดงความนับถือ</div>
+              <div style="color: ${COLOR.muted};">Best regards</div>
               <div style="font-weight: 700;">${text(safeName, 'Vendor Registration System')}${
                 normalizedExt ? ` <span style="font-weight: 400; color: ${COLOR.muted};">(Ext. ${text(normalizedExt)})</span>` : ''
               }</div>
@@ -421,7 +422,8 @@ export const email_ToGprCApprover_FirstStep = (data: MailTemplateData) => {
         headline: 'A GPR C step is waiting for your approval',
         greeting: `Dear <strong>${recipient}</strong>,`,
         message: `Please review and approve request <strong>${requestNumber}</strong> for General Purchase Specification Form C.`,
-        reason: renderNoteBox('Please review the attached Vendor Form B before approving this step.'),
+        // GPR C mails carry no attachment: the vendor's Form B is opened from the request in the system.
+        reason: renderNoteBox("Please open the request in the system and review the vendor's Form B before approving this step."),
         rows: vendorRows(data, false),
         cta: buttonEn(data),
       }),
@@ -429,7 +431,7 @@ export const email_ToGprCApprover_FirstStep = (data: MailTemplateData) => {
         headline: 'มีขั้นตอน GPR C รอการอนุมัติจากคุณ',
         greeting: `เรียน <strong>${recipient}</strong>`,
         message: `กรุณาตรวจสอบและอนุมัติคำขอเลขที่ <strong>${requestNumber}</strong> สำหรับ General Purchase Specification Form C`,
-        reason: renderNoteBox('กรุณาตรวจสอบ Vendor Form B ที่แนบมาก่อนอนุมัติขั้นตอนนี้'),
+        reason: renderNoteBox('กรุณาเปิดคำขอในระบบและตรวจสอบ Form B ของผู้ขายก่อนอนุมัติขั้นตอนนี้'),
         rows: vendorRows(data, true),
         cta: buttonTh(data),
       }),
@@ -441,6 +443,43 @@ export const email_ToGprCApprover_FirstStep = (data: MailTemplateData) => {
 }
 
 export const email_ToGprCApprover_NextStep = (data: MailTemplateData) => email_ToGprCApprover_FirstStep({ ...data, userName: data.picNextStepName })
+
+// Sent to the Requester when the Issue GPR C task is approved: nothing is waiting for them, the request
+// simply moves on to Document Check.
+export const email_ToRequester_GprCApproved = (data: MailTemplateData) => {
+  const requestNumber = text(data.requestNumber)
+  const recipient = text(data.userName || data.recipientName, 'Requester')
+
+  return renderMailLayout({
+    preheader: preheaderText('GPR C approved for request', data.requestNumber),
+    statusEn: 'GPR C approved',
+    statusTh: 'อนุมัติ GPR C แล้ว',
+    requestNumber: data.requestNumber,
+    sections: [
+      englishSection({
+        headline: 'GPR C has been approved',
+        greeting: `Dear <strong>${recipient}</strong>,`,
+        message:
+          `General Purchase Specification Form C for request <strong>${requestNumber}</strong> has been approved. ` +
+          'The request now moves on to Document Check. No action is needed from you.',
+        rows: vendorRows(data, false),
+        cta: buttonEn(data, 'View request'),
+      }),
+      thaiSection({
+        headline: 'GPR C ได้รับการอนุมัติแล้ว',
+        greeting: `เรียน <strong>${recipient}</strong>`,
+        message:
+          `General Purchase Specification Form C ของคำขอเลขที่ <strong>${requestNumber}</strong> ได้รับการอนุมัติแล้ว ` +
+          'คำขอจะไปที่ขั้นตอน Document Check ต่อ คุณไม่ต้องดำเนินการใดๆ',
+        rows: vendorRows(data, true),
+        cta: buttonTh(data, 'ดูคำขอในระบบ'),
+      }),
+    ],
+    signerName: data.picName,
+    signerExt: data.picTel,
+    signerRole: 'PO & SCM PIC',
+  })
+}
 
 export const email_ToPic_RejectedByApprover = (data: MailTemplateData) => {
   const requestNumber = text(data.requestNumber)
@@ -607,7 +646,37 @@ export const email_ToPoGm_ApproveRequired = (data: MailTemplateData) => email_To
 
 export const email_ToMd_ApproveRequired = (data: MailTemplateData) => email_ToPoManager_ApproveRequired({ ...data, recipientName: data.recipientName || 'MD' })
 
-export const email_ToAccount_RegisterRequired = (data: MailTemplateData) => email_ToPoManager_ApproveRequired({ ...data, recipientName: data.recipientName || 'Account PIC' })
+// Account does not approve: it enters the vendor's PRONES code and completes the registration.
+export const email_ToAccount_RegisterRequired = (data: MailTemplateData) => {
+  const requestNumber = text(data.requestNumber)
+  const recipient = text(data.recipientName, 'Account PIC')
+
+  return renderMailLayout({
+    preheader: preheaderText('Please enter the vendor code for request', data.requestNumber),
+    statusEn: 'Vendor code required',
+    statusTh: 'รอบันทึกรหัสผู้ขาย',
+    requestNumber: data.requestNumber,
+    sections: [
+      englishSection({
+        headline: 'A vendor is ready for its vendor code',
+        greeting: `Dear <strong>${recipient}</strong>,`,
+        message: `Vendor request <strong>${requestNumber}</strong> has been approved. Please enter the vendor code from PRONES and complete the registration in the system.`,
+        rows: vendorRows(data, false),
+        cta: buttonEn(data),
+      }),
+      thaiSection({
+        headline: 'มีผู้ขายรอบันทึกรหัสผู้ขาย',
+        greeting: `เรียน <strong>${recipient}</strong>`,
+        message: `คำขอเลขที่ <strong>${requestNumber}</strong> ได้รับการอนุมัติแล้ว กรุณาบันทึกรหัสผู้ขาย (Vendor Code) จาก PRONES และกด Complete Registration ในระบบ`,
+        rows: vendorRows(data, true),
+        cta: buttonTh(data),
+      }),
+    ],
+    signerName: data.picName,
+    signerExt: data.picTel,
+    signerRole: 'PO & SCM PIC',
+  })
+}
 
 export const email_ToRequester_RegistrationCompleted = (data: MailTemplateData) => {
   const requestNumber = text(data.requestNumber)
@@ -833,7 +902,7 @@ export const email_ToSupplier_RequestFormA = (data: MailTemplateData) => {
             'ตอบกลับแบบสำรวจ <strong>MFG survey</strong> เป็นไฟล์ Excel',
             'ตอบกลับ <strong>Reply Form</strong> เป็นไฟล์ PDF',
           ]) +
-          renderNoteBox('รายละเอียดเพิ่มเติมอยู่ในไฟล์แนบ หากมีข้อสงสัย ตอบกลับอีเมลนี้ได้เลยค่ะ') +
+          renderNoteBox('รายละเอียดเพิ่มเติมอยู่ในไฟล์แนบ หากมีข้อสงสัย ตอบกลับอีเมลนี้ได้เลย') +
           renderConfidential(
             'ข้อความนี้และไฟล์แนบมีข้อมูลที่เป็นความลับ สำหรับผู้รับที่ระบุไว้เท่านั้น และได้รับความคุ้มครองตามกฎหมาย ' +
               'หากท่านไม่ใช่ผู้รับที่ระบุไว้ กรุณาลบข้อความนี้ ห้ามเปิดเผย ทำสำเนา เผยแพร่ หรือดำเนินการใด ๆ โดยอ้างอิงข้อความนี้'
@@ -850,8 +919,6 @@ export const email_ToSupplier_RequestFormB = (data: MailTemplateData) => {
 
   return renderMailLayout({
     preheader: preheaderText('General Purchase Specification Form B required for', data.requestNumber),
-    statusEn: 'Form B required',
-    statusTh: 'ขอเอกสาร Form B',
     requestNumber: data.requestNumber,
     sections: [
       englishSection({

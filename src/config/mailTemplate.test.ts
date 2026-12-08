@@ -6,6 +6,7 @@ import {
   email_ToSupplier_RequestFormB,
   email_ToRequester_GprCSetup,
   email_ToGprCApprover_NextStep,
+  email_ToRequester_GprCApproved,
   email_ToRequester_RegistrationIncomplete,
   email_ToPic_RejectedByApprover,
   email_ToPic_RecheckByApprover,
@@ -52,6 +53,7 @@ const internalTemplates = [
   email_ToRequester_GprCSetup,
   email_ToGprCApprover_FirstStep,
   email_ToGprCApprover_NextStep,
+  email_ToRequester_GprCApproved,
   email_ToPic_RejectedByApprover,
   email_ToChecker_CheckRequired,
   email_ToPic_RecheckByApprover,
@@ -80,8 +82,10 @@ describe('mail templates', () => {
     expect(html).toContain('Vendor Registration System')
     expect(html).toContain('max-width: 640px')
     expect(html).toContain('Selection-26-N002')
-    expect(html).toContain('ENGLISH')
-    expect(html).toContain('ภาษาไทย')
+    expect(html).not.toContain('>ENGLISH<')
+    expect(html).not.toContain('>ภาษาไทย<')
+    expect(html).toContain('>Request No.</div>')
+    expect(html).not.toContain('เลขที่คำขอ</div>')
     expect(html).toContain('Furukawa')
     expect(html).toContain('FITEL')
     expect(html).not.toContain('undefined')
@@ -114,7 +118,8 @@ describe('mail templates', () => {
   test('renders PO PIC signature with a real name and role', () => {
     const html = email_ToChecker_CheckRequired({ ...sample, picName: 'TANAWUT PATRAWAN', picTel: '' })
 
-    expect(html).toContain('Best regards &middot; ขอแสดงความนับถือ')
+    expect(html).toContain('<div style="color: #5C5C5C;">Best regards</div>')
+    expect(html).not.toContain('ขอแสดงความนับถือ')
     expect(html).toContain('<div style="font-weight: 700;">TANAWUT PATRAWAN</div>')
     expect(html).toContain('PO &amp; SCM PIC')
   })
@@ -179,6 +184,63 @@ describe('mail templates', () => {
 
     expect(purchaseFrequencyLabel).toBeGreaterThan(-1)
     expect(finalEnglishRow).not.toContain('border-bottom')
+  })
+
+  test('GPR C approver mails do not mention an attachment, since none is sent', () => {
+    for (const template of [email_ToGprCApprover_FirstStep, email_ToGprCApprover_NextStep]) {
+      const html = template(sample)
+
+      expect(html).not.toContain('attached')
+      expect(html).not.toContain('ที่แนบมา')
+      expect(html).toContain("review the vendor's Form B")
+    }
+  })
+
+  test('GPR C approved mail tells the requester it moved on instead of asking for approval', () => {
+    const html = email_ToRequester_GprCApproved(sample)
+
+    expect(html).toContain('GPR C approved')
+    expect(html).toContain('Document Check')
+    expect(html).toContain('No action is needed from you')
+    expect(html).not.toContain('waiting for your approval')
+    expect(html).not.toContain('Please review and approve')
+    expect(html).toContain('Dear <strong>Test Requester</strong>')
+  })
+
+  test('Account mail asks for the vendor code instead of an approval', () => {
+    const html = email_ToAccount_RegisterRequired({ ...sample, recipientName: 'Account Officer' })
+
+    expect(html).toContain('Vendor code required')
+    expect(html).toContain('vendor code from PRONES')
+    expect(html).toContain('Complete Registration')
+    expect(html).not.toContain('Please review and approve')
+    expect(html).toContain('Dear <strong>Account Officer</strong>')
+  })
+
+  test('PO GM and MD keep the approval wording', () => {
+    expect(email_ToPoGm_ApproveRequired(sample)).toContain('Please review and approve')
+    expect(email_ToMd_ApproveRequired(sample)).toContain('Please review and approve')
+  })
+
+  test('no mail tells the reader the Thai version is below', () => {
+    for (const html of [email_ToChecker_CheckRequired(sample), email_ToSupplier_RequestFormA(sample), email_ToSupplier_RequestFormB(sample)]) {
+      expect(html).not.toContain('English version first')
+      expect(html).not.toContain('ฉบับภาษาไทยอยู่ด้านล่าง')
+    }
+  })
+
+  test('Form B supplier mail has no status pill, other mails keep theirs', () => {
+    const formB = email_ToSupplier_RequestFormB(sample)
+
+    expect(formB).not.toContain('Form B required &nbsp;|')
+    expect(formB).not.toContain('ขอเอกสาร Form B')
+    expect(formB).not.toContain('&nbsp;|&nbsp;')
+    expect(formB).toContain('Request No.')
+    expect(email_ToChecker_CheckRequired(sample)).toContain('&nbsp;|&nbsp;')
+  })
+
+  test('Form A Thai text does not end with a gendered particle', () => {
+    expect(email_ToSupplier_RequestFormA(sample)).not.toContain('ได้เลยค่ะ')
   })
 
   test('escapes user-supplied values', () => {

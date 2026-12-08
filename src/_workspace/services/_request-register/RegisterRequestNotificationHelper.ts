@@ -5,7 +5,7 @@ import fs from 'fs'
 import path from 'path'
 import {
   email_ToUser_ActionRequired,
-  email_ToGprCApprover_NextStep,
+  email_ToRequester_GprCApproved,
   email_ToSupplier_RequestFormB,
   email_ToRequester_GprCSetup,
   email_ToRequester_RegistrationCompleted,
@@ -22,7 +22,6 @@ import {
   type MailTemplateData,
 } from '@src/config/mailTemplate'
 import { SelectionFileService } from './SelectionFileService'
-import { buildPoMgrRecheckTestMailRoute, PO_MGR_RECHECK_TEST_EMP_CODE } from './PoMgrRecheckNotificationRoute'
 import {
   excludeEmails,
   GROUP_CODE,
@@ -630,7 +629,7 @@ export const selectApprovalNotificationByStep = (
         ...baseEmailData,
         recipientName: resolveMailRecipientName([baseEmailData.recipientName], 'Account PIC'),
       }),
-      emailSubject: `[Request Action] Please process register vendor "${requestNumber}" - Account Step`,
+      emailSubject: `[Request Action] Please enter the vendor code for register vendor "${requestNumber}" - Account Step`,
     }
   }
 
@@ -991,61 +990,6 @@ export const sendMail_ToApprover_NextStep = async (dataItem: any, nextStep: any,
   }
 }
 
-export const sendMail_ToPic_RecheckByPoMgr = async (dataItem: any, _currentStep: any) => {
-  try {
-    const requestId = Number(dataItem.REQUEST_REGISTER_VENDOR_ID || 0)
-    const testRecipient = await resolveEmployeeProfile(PO_MGR_RECHECK_TEST_EMP_CODE)
-    const testEmail = normalizeEmail(testRecipient?.email)
-    const mailRoute = buildPoMgrRecheckTestMailRoute(testEmail)
-
-    // Temporary safe test routing: PO Mgr re-check mail resolves only to S00823.
-    // Do not fall back to the real PO PIC group, otherwise a test Re-check could leak externally.
-    if (!mailRoute.toEmail) {
-      console.error('[poMgrRecheckToPic] Email skipped: S00823 has no valid email address.')
-      return
-    }
-
-    const vd = await fetchVendorContext(requestId)
-    const requestNumber = resolveRequestNumber(vd.request_number, requestId, vd.CREATE_DATE)
-    const recipientName = resolveMailRecipientName([testRecipient?.fullName, PO_MGR_RECHECK_TEST_EMP_CODE], 'PO PIC')
-    const emailData: MailTemplateData = {
-      toEmail: mailRoute.toEmail,
-      ccEmail: mailRoute.ccEmails.join('; '),
-      requestNumber,
-      recipientName,
-      vendorName: vd.company_name || 'N/A',
-      address: vd.address || 'N/A',
-      contactPic: vd.contact_name || 'N/A',
-      email: vd.vendor_email || 'N/A',
-      tel: vd.tel_phone || 'N/A',
-      supportProduct: vd.supportProduct_Process || 'N/A',
-      purchaseFrequency: vd.purchase_frequency || 'N/A',
-      systemLink: systemLink('request-register'),
-      remarkEN: dataItem.APPROVER_REMARK || '',
-      remarkTH: dataItem.APPROVER_REMARK || '',
-    }
-
-    await sendTemplatedEmail({
-      templateName: 'email_ToPic_RecheckByApprover',
-      emailHtml: email_ToPic_RecheckByApprover(emailData),
-      toEmail: mailRoute.toEmail,
-      subject: `[Re-check] PO Mgr returned vendor request "${requestNumber}" to PO PIC`,
-      ccEmails: mailRoute.ccEmails,
-      requestId,
-      requestNumber,
-      extra: {
-        flow: 'poMgrRecheckToPic',
-        toRole: 'PO PIC',
-        ccRole: 'PO PIC test copy',
-        testToEmpCode: mailRoute.toEmpCode,
-        testCcEmpCode: mailRoute.ccEmpCodes.join(';'),
-      },
-    })
-  } catch (err: any) {
-    console.error('[poMgrRecheckToPic] Failed:', err?.message)
-  }
-}
-
 export const sendMail_ToUser_ActionRequired = async (dataItem: any, currentStep: any) => {
   try {
     const requestId = dataItem.REQUEST_REGISTER_VENDOR_ID
@@ -1135,11 +1079,11 @@ export const sendMail_ToRequester_GprCApproved = async (dataItem: any) => {
       [vd.vendor_email, vd.vendor_main_email]
     )
 
-    const emailHtml = email_ToGprCApprover_NextStep({
+    const emailHtml = email_ToRequester_GprCApproved({
       toEmail: requester.email,
       ccEmail: ccEmails.join('; '),
       requestNumber,
-      picNextStepName: requester.name,
+      userName: requester.name,
       picName,
       picTel,
       vendorName: vd.company_name || 'N/A',
@@ -1153,7 +1097,7 @@ export const sendMail_ToRequester_GprCApproved = async (dataItem: any) => {
     })
 
     await sendTemplatedEmail({
-      templateName: 'email_ToGprCApprover_NextStep',
+      templateName: 'email_ToRequester_GprCApproved',
       emailHtml,
       toEmail: requester.email,
       subject: `[Request Update] ${requestNumber} - General Purchase Specification Form C approved`,
@@ -1167,7 +1111,12 @@ export const sendMail_ToRequester_GprCApproved = async (dataItem: any) => {
   }
 }
 
-const sendMailToPicWorkflowAction = async (dataItem: any, currentStep: any, action: 'REJECT' | 'RECHECK') => {
+type PicWorkflowMailOptions = {
+  subject?: (requestNumber: string) => string
+  flow?: string
+}
+
+const sendMailToPicWorkflowAction = async (dataItem: any, currentStep: any, action: 'REJECT' | 'RECHECK', options: PicWorkflowMailOptions = {}) => {
   try {
     const requestId = dataItem.REQUEST_REGISTER_VENDOR_ID
     const vd = await fetchVendorContext(requestId)
@@ -1236,14 +1185,16 @@ const sendMailToPicWorkflowAction = async (dataItem: any, currentStep: any, acti
       templateName: isRecheck ? 'email_ToPic_RecheckByApprover' : 'email_ToPic_RejectedByApprover',
       emailHtml,
       toEmail: primaryToEmail,
-      subject: isRecheck
-        ? `[RECHECK] Register vendor "${requestNumber}" requires recheck`
-        : `[REJECT] Please recheck register vendor follow as "${requestNumber}" - General Purchase Specification Form B`,
+      subject: options.subject
+        ? options.subject(requestNumber)
+        : isRecheck
+          ? `[RECHECK] Register vendor "${requestNumber}" requires recheck`
+          : `[REJECT] Register vendor "${requestNumber}" has been rejected`,
       ccEmails,
       requestId,
       requestNumber,
       extra: {
-        flow: 'triggerRejectionEmail',
+        flow: options.flow || 'triggerRejectionEmail',
         approverEmpCode: currentStep?.approver_id || '',
         stepCode: inferStepCode(currentStep),
       },
@@ -1256,6 +1207,14 @@ const sendMailToPicWorkflowAction = async (dataItem: any, currentStep: any, acti
 export const sendMail_ToPic_RequestRejected = async (dataItem: any, currentStep: any) => sendMailToPicWorkflowAction(dataItem, currentStep, 'REJECT')
 
 export const sendMail_ToPic_RecheckByApprover = async (dataItem: any, currentStep: any) => sendMailToPicWorkflowAction(dataItem, currentStep, 'RECHECK')
+
+// PO Mgr Re-check goes to the request's assigned PO PIC, with the other PO PICs, the Requester and the PO Mgr in CC,
+// all resolved from the database like every other Re-check. Only the subject differs.
+export const sendMail_ToPic_RecheckByPoMgr = async (dataItem: any, currentStep: any) =>
+  sendMailToPicWorkflowAction(dataItem, currentStep, 'RECHECK', {
+    subject: (requestNumber) => `[Re-check] PO Mgr returned vendor request "${requestNumber}" to PO PIC`,
+    flow: 'poMgrRecheckToPic',
+  })
 
 export const sendMail_ToRequester_RegistrationCompleted = async (dataItem: any) => {
   try {
