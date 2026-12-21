@@ -24,6 +24,9 @@ export type MailTemplateData = {
   vendorCode?: string
   remarkEN?: string
   remarkTH?: string
+  // Reject emails: who pressed Reject and at which step (shown when given).
+  rejectedByName?: string
+  rejectedAtStep?: string
   reasons?: string[]
   stageLabel?: string
   note?: string
@@ -73,9 +76,14 @@ const COLOR = {
   rule: '#8C8C8C',
   brand: '#0057B8',
   fitel: '#EF1239',
+  codeFill: '#E3F6E8',
+  codeLine: '#9AD3AC',
+  codeText: '#0B5D2A',
 }
 
 const FONT = "'Segoe UI', 'Leelawadee UI', Tahoma, Arial, sans-serif"
+// Vendor codes mix letters and digits: Verdana keeps I / 1 and O / 0 easy to tell apart.
+const CODE_FONT = 'Verdana, Tahoma, Arial, sans-serif'
 
 const COMPANY_NAME_TH = 'บริษัท ฟูรูกาวา ไฟเทล (ประเทศไทย) จำกัด'
 const BRAND_NAME = `Furukawa <span style="color: ${COLOR.fitel};">FITEL</span> (Thailand)`
@@ -484,6 +492,10 @@ export const email_ToRequester_GprCApproved = (data: MailTemplateData) => {
 export const email_ToPic_RejectedByApprover = (data: MailTemplateData) => {
   const requestNumber = text(data.requestNumber)
   const recipient = text(data.recipientName, 'PO PIC')
+  const rejectedBy = String(data.rejectedByName ?? '').trim() ? text(data.rejectedByName) : ''
+  const rejectedAt = String(data.rejectedAtStep ?? '').trim() ? text(data.rejectedAtStep) : ''
+  const whoEn = `${rejectedAt ? ` at <strong>${rejectedAt}</strong>` : ''}${rejectedBy ? ` by <strong>${rejectedBy}</strong>` : ''}`
+  const whoTh = `${rejectedAt ? `ในขั้นตอน <strong>${rejectedAt}</strong> ` : ''}${rejectedBy ? `โดย <strong>${rejectedBy}</strong> ` : ''}`
 
   return renderMailLayout({
     preheader: preheaderText('Vendor request rejected', data.requestNumber),
@@ -494,7 +506,7 @@ export const email_ToPic_RejectedByApprover = (data: MailTemplateData) => {
       englishSection({
         headline: 'This vendor request has been rejected',
         greeting: `Dear <strong>${recipient}</strong>,`,
-        message: `Vendor request <strong>${requestNumber}</strong> was rejected. The reason is below.`,
+        message: `Vendor request <strong>${requestNumber}</strong> was rejected${whoEn}. The reason is below.`,
         reason: renderReasonBox('Reason', text(data.remarkEN)),
         rows: vendorRows(data, false),
         cta: buttonEn(data),
@@ -502,7 +514,7 @@ export const email_ToPic_RejectedByApprover = (data: MailTemplateData) => {
       thaiSection({
         headline: 'คำขอลงทะเบียนผู้ขายนี้ไม่ได้รับการอนุมัติ',
         greeting: `เรียน <strong>${recipient}</strong>`,
-        message: `คำขอเลขที่ <strong>${requestNumber}</strong> ไม่ได้รับการอนุมัติ สาเหตุอยู่ด้านล่าง`,
+        message: `คำขอเลขที่ <strong>${requestNumber}</strong> ไม่ได้รับการอนุมัติ ${whoTh}สาเหตุอยู่ด้านล่าง`,
         reason: renderReasonBox('สาเหตุ', text(data.remarkTH || data.remarkEN)),
         rows: vendorRows(data, true),
         cta: buttonTh(data),
@@ -684,9 +696,9 @@ export const email_ToRequester_RegistrationCompleted = (data: MailTemplateData) 
   const vendorCodeBox = `
     <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="border-collapse: separate; margin: 14px 0 0 0;">
       <tr>
-        <td style="background: ${COLOR.soft}; border: 1px solid ${COLOR.line}; border-radius: 6px; padding: 10px 16px; font-family: ${FONT};">
-          <div style="font-size: 11px; color: ${COLOR.muted};">Vendor Code / รหัสผู้ขาย</div>
-          <div style="font-size: 22px; font-weight: 700; letter-spacing: 1.5px; color: ${COLOR.text}; font-family: Consolas, 'Courier New', monospace;"
+        <td bgcolor="${COLOR.codeFill}" style="background: ${COLOR.codeFill}; border: 1px solid ${COLOR.codeLine}; border-radius: 6px; padding: 12px 20px; font-family: ${FONT};">
+          <div style="font-size: 12px; color: ${COLOR.codeText};">Vendor Code / รหัสผู้ขาย</div>
+          <div style="font-size: 28px; line-height: 38px; font-weight: 700; letter-spacing: 2px; color: ${COLOR.codeText}; font-family: ${CODE_FONT};"
           >${text(data.vendorCode)}</div>
         </td>
       </tr>
@@ -700,7 +712,7 @@ export const email_ToRequester_RegistrationCompleted = (data: MailTemplateData) 
     heroExtra: vendorCodeBox,
     sections: [
       englishSection({
-        headline: 'Vendor registration is complete',
+        headline: 'Vendor registration has been completed.',
         greeting: `Dear <strong>${recipient}</strong>,`,
         message: `Vendor request <strong>${requestNumber}</strong> has been completed. The vendor code is shown above.`,
         rows: vendorRows(data, false),

@@ -94,7 +94,9 @@ describe('mail templates', () => {
 
   test.each(templates)('keeps the palette to black, greys and the company colours', (template) => {
     const colors = template(sample).match(/#[0-9a-f]{6}\b/gi) || []
-    const unexpected = [...new Set(colors.map((color) => color.toUpperCase()))].filter((color) => !ALLOWED_COLORS.has(color))
+    // The only exception: the green Vendor Code box of the "[Complete]" mail.
+    const extra = template === email_ToRequester_RegistrationCompleted ? ['#E3F6E8', '#9AD3AC', '#0B5D2A'] : []
+    const unexpected = [...new Set(colors.map((color) => color.toUpperCase()))].filter((color) => !ALLOWED_COLORS.has(color) && !extra.includes(color))
 
     expect(unexpected).toEqual([])
   })

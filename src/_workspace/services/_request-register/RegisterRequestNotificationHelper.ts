@@ -349,6 +349,8 @@ const getPoMgrEmails = () => getPeerCcEmailsByGroupCode(GROUP_CODE.PO_MGR)
 const getAccountCcByRegion = (vendorRegion: any) => getPeerCcEmailsByGroupCode(isOverseaRegion(vendorRegion) ? GROUP_CODE.ACC_OVERSEA_CC : GROUP_CODE.ACC_LOCAL_CC)
 // The actual ACCPIC group (who processes account registration), distinct from the ACC_*_CC notify-only group above.
 const getAccountPicByRegion = (vendorRegion: any) => getPeerCcEmailsByGroupCode(isOverseaRegion(vendorRegion) ? GROUP_CODE.ACC_OVERSEA_MAIN : GROUP_CODE.ACC_LOCAL_MAIN)
+// CC on the "[Complete]" mail only, for Local and Oversea vendors alike. Not used by the "vendor code required" mail.
+const getAccountCompleteCc = () => getPeerCcEmailsByGroupCode(GROUP_CODE.ACC_COMPLETE_CC)
 
 // ─── Requester profile helper ─────────────────────────────────────────────────
 
@@ -1114,6 +1116,10 @@ export const sendMail_ToRequester_GprCApproved = async (dataItem: any) => {
 type PicWorkflowMailOptions = {
   subject?: (requestNumber: string) => string
   flow?: string
+  // Reject only: the step shown as "rejected at"; when set, the email also names who rejected.
+  rejectedAtStep?: string
+  // GPR C reject: CC everyone in the request's GPR C Circular list.
+  ccGprCCircular?: boolean
 }
 
 const sendMailToPicWorkflowAction = async (dataItem: any, currentStep: any, action: 'REJECT' | 'RECHECK', options: PicWorkflowMailOptions = {}) => {
@@ -1140,11 +1146,19 @@ const sendMailToPicWorkflowAction = async (dataItem: any, currentStep: any, acti
 
     const isPicReject = currentWorkflowStepMasterId === workflowStep.picReview
 
+    const circularCc = options.ccGprCCircular ? await resolveCircularAssignedEmails(vd.gpr_c_circular_json) : []
     const ccSources = isCheckerRecheck
       ? [checkerPicCc, requester.email ? [requester.email] : [], poPicContext.peerPicCc]
       : isPicReject
         ? [picEmail ? [picEmail] : []]
-        : [poPicContext.peerPicCc, requester.email ? [requester.email] : [], approverEmail ? [approverEmail] : []]
+        : [poPicContext.peerPicCc, requester.email ? [requester.email] : [], approverEmail ? [approverEmail] : [], circularCc]
+
+    // Who pressed Reject and where, shown only when the caller names the step (GPR C reject today).
+    // Every other reject email keeps its original body.
+    const rejectedAtStep = isRecheck ? '' : String(options.rejectedAtStep || '').trim()
+    const rejectedByEmpCode = rejectedAtStep ? String(dataItem.APPROVE_BY || dataItem.UPDATE_BY || '').trim() : ''
+    const rejectedByProfile = rejectedByEmpCode ? await resolveAssigneeProfile(rejectedByEmpCode).catch(() => null) : null
+    const rejectedByName = rejectedByProfile?.fullName || rejectedByEmpCode
 
     const primaryToEmail = isPicReject ? requester.email : picEmail
     const recipientName = isPicReject
@@ -1169,6 +1183,8 @@ const sendMailToPicWorkflowAction = async (dataItem: any, currentStep: any, acti
       requestNumber,
       remarkEN: rejectRemark,
       remarkTH: rejectRemark,
+      rejectedByName,
+      rejectedAtStep,
       vendorName: vd.company_name || 'N/A',
       address: vd.address || 'N/A',
       contactPic: vd.contact_name || 'N/A',
@@ -1204,7 +1220,8 @@ const sendMailToPicWorkflowAction = async (dataItem: any, currentStep: any, acti
   }
 }
 
-export const sendMail_ToPic_RequestRejected = async (dataItem: any, currentStep: any) => sendMailToPicWorkflowAction(dataItem, currentStep, 'REJECT')
+export const sendMail_ToPic_RequestRejected = async (dataItem: any, currentStep: any, options: PicWorkflowMailOptions = {}) =>
+  sendMailToPicWorkflowAction(dataItem, currentStep, 'REJECT', options)
 
 export const sendMail_ToPic_RecheckByApprover = async (dataItem: any, currentStep: any) => sendMailToPicWorkflowAction(dataItem, currentStep, 'RECHECK')
 
@@ -1235,9 +1252,10 @@ export const sendMail_ToRequester_RegistrationCompleted = async (dataItem: any) 
     const checkerPicCc = await getPoCheckerMainEmails()
     const accPicMain = await getAccountPicByRegion(vd.vendor_region)
     const accPicCc = await getAccountCcByRegion(vd.vendor_region)
+    const accCompleteCc = await getAccountCompleteCc()
 
     const ccEmails = excludeEmails(
-      mergeUniqueEmails(accPicMain, accPicCc, checkerPicCc, poPicContext.allPoPicEmails).filter((email) => email !== requester.email),
+      mergeUniqueEmails(accPicMain, accPicCc, accCompleteCc, checkerPicCc, poPicContext.allPoPicEmails).filter((email) => email !== requester.email),
       [vd.vendor_email, vd.vendor_main_email]
     )
 
@@ -1292,11 +1310,10 @@ export const sendMail_ToRequester_RegistrationIncomplete = async (dataItem: any)
 
     const poPicContext = await getPoPicAndSubPicCc(vd.vendor_region, vd.assign_to, picEmail)
     const checkerPicCc = await getPoCheckerMainEmails()
-    const accPicMain = await getAccountPicByRegion(vd.vendor_region)
-    const accPicCc = await getAccountCcByRegion(vd.vendor_region)
 
+    // The request ends at GPR B / C, before Account is involved: To Requester, CC PO Checker and PO PIC only.
     const ccEmails = excludeEmails(
-      mergeUniqueEmails(accPicMain, accPicCc, checkerPicCc, poPicContext.allPoPicEmails).filter((email) => email !== requester.email),
+      mergeUniqueEmails(checkerPicCc, poPicContext.allPoPicEmails).filter((email) => email !== requester.email),
       [vd.vendor_email, vd.vendor_main_email]
     )
 

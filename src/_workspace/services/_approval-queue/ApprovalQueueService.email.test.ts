@@ -51,7 +51,12 @@ const requestContext = {
 // Post-commit mail tasks are fire-and-forget (void runPostCommitTasks). Give them a tick to run.
 const flushPostCommit = () => new Promise((resolve) => setTimeout(resolve, 30))
 
-async function setup(steps: any[], context: any, requester = 'S00009', options: { recheckToPic?: boolean; targetStepCode?: string } = {}) {
+async function setup(
+  steps: any[],
+  context: any,
+  requester = 'S00009',
+  options: { recheckToPic?: boolean; targetStepCode?: string; workflowEdges?: any[] } = {}
+) {
   steps = steps.map((step) => ({
     ...step,
     WORKFLOW_STEP_TYPE_ID: step.WORKFLOW_STEP_TYPE_ID || step.WORKFLOW_STEP_MASTER_ID,
@@ -69,6 +74,9 @@ async function setup(steps: any[], context: any, requester = 'S00009', options: 
   }
 
   const search = mock(async (query: string) => {
+    // Workflow graph used to decide which Waiting tasks to skip; without it the service keeps the
+    // "tasks ordered in between" rule.
+    if (query.includes('workflow_transition edge')) return options.workflowEdges || []
     if (query.includes('workflow_transition wt')) {
       const transitionId = Number(query.match(/wt\.WORKFLOW_TRANSITION_ID = (\d+)/)?.[1] || 0)
       const isRecheck = transitionId === 3
@@ -396,6 +404,56 @@ describe('ApprovalQueueService.updateStatus email notifications', () => {
 
     await flushPostCommit()
     expect(spies.nextStep).toHaveBeenCalledTimes(1)
+  })
+
+  test('a jump keeps Waiting tasks the next task can still reach, and skips the rest', async () => {
+    // Same shape as sending GPR B: PO PIC In Progress (3) -> Issue GPR B (5) passes Vendor Disagreed,
+    // which GPR B can still lead to. Here the target (6) can still reach task 21 but only reaches
+    // task 22 through a Re-check, which does not count.
+    const reachableWaiting = {
+      ...nextApproverStep,
+      REQUEST_APPROVAL_STEP_ID: 21,
+      WORKFLOW_STEP_MASTER_ID: 300,
+      STEP_ORDER: 4,
+      STEP_CODE: 'VENDOR_DISAGREED',
+      DESCRIPTION: 'Vendor Disagreed',
+    }
+    const unreachableWaiting = {
+      ...nextApproverStep,
+      REQUEST_APPROVAL_STEP_ID: 22,
+      WORKFLOW_STEP_MASTER_ID: 301,
+      STEP_ORDER: 5,
+      STEP_CODE: 'ISSUE_GPR_B',
+      DESCRIPTION: 'Issue GPR B',
+    }
+    const target = { ...nextApproverStep, REQUEST_APPROVAL_STEP_ID: 23, STEP_ORDER: 6 }
+    const later = { ...nextApproverStep, REQUEST_APPROVAL_STEP_ID: 24, WORKFLOW_STEP_MASTER_ID: 305, STEP_ORDER: 7, STEP_CODE: 'PO_GM_APPROVAL', DESCRIPTION: 'PO GM Approval' }
+    const { ApprovalQueueService, executeGuardedList } = await setup([approverStep, reachableWaiting, unreachableWaiting, target, later], requestContext, 'S00009', {
+      targetStepCode: 'PO_MGR_APPROVAL',
+      workflowEdges: [
+        { FROM_WORKFLOW_STEP_MASTER_ID: 304, TO_WORKFLOW_STEP_MASTER_ID: 305, ACTION_CODE: 'APPROVE', CONDITION_KEY: null },
+        { FROM_WORKFLOW_STEP_MASTER_ID: 304, TO_WORKFLOW_STEP_MASTER_ID: 300, ACTION_CODE: 'DISAGREE', CONDITION_KEY: null },
+        { FROM_WORKFLOW_STEP_MASTER_ID: 304, TO_WORKFLOW_STEP_MASTER_ID: 301, ACTION_CODE: 'RECHECK', CONDITION_KEY: 'RECHECK_TO_PIC' },
+      ],
+    })
+
+    const result = await ApprovalQueueService.updateStatus({
+      REQUEST_REGISTER_VENDOR_ID: 101,
+      CURRENT_TASK_ID: 10,
+      LOCK_VERSION: 0,
+      WORKFLOW_TRANSITION_ID: 1,
+      APPROVE_BY: 'S00001',
+      UPDATE_BY: 'S00001',
+    } as any)
+
+    expect(result.Status).toBe(true)
+    const sqlList = (executeGuardedList as any).mock.calls[0]?.[1] as string[]
+    const stepUpdate = (stepId: number) =>
+      sqlList.find((statement) => statement.includes('UPDATE request_approval_step SET') && statement.includes(`REQUEST_APPROVAL_STEP_ID = ${stepId};`))
+    expect(stepUpdate(21)).toBeUndefined()
+    expect(stepUpdate(22)).toContain('M_APPROVAL_STEP_STATUS_ID = 5')
+    expect(stepUpdate(23)).toContain('M_APPROVAL_STEP_STATUS_ID = 2')
+    expect(stepUpdate(24)).toBeUndefined()
   })
 
   test('APPROVE to the adjacent task skips nothing', async () => {

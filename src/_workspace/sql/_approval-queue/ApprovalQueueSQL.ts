@@ -479,6 +479,27 @@ export const ApprovalQueueSQL = {
     return sql
   },
 
+  // Every task-to-task transition of the workflow definition the request is pinned to. Used to work
+  // out which Waiting tasks the request can still reach after it moves on.
+  getWorkflowTransitionEdges: async (dataItem: any) => {
+    let sql = `
+                            SELECT
+                                       edge.FROM_WORKFLOW_STEP_MASTER_ID
+                                     , edge.TO_WORKFLOW_STEP_MASTER_ID
+                                     , edge.ACTION_CODE
+                                     , edge.CONDITION_KEY
+                            FROM request_register_vendor req
+                            INNER JOIN workflow_transition edge
+                              ON edge.WORKFLOW_DEFINITION_ID = req.WORKFLOW_DEFINITION_ID
+                             AND edge.INUSE = 1
+                            WHERE req.REQUEST_REGISTER_VENDOR_ID = dataItem.REQUEST_REGISTER_VENDOR_ID
+                              AND edge.TO_WORKFLOW_STEP_MASTER_ID IS NOT NULL
+        `
+    sql = sql.replaceAll('dataItem.REQUEST_REGISTER_VENDOR_ID', (toPositiveInteger(dataItem['REQUEST_REGISTER_VENDOR_ID']) || 0).toString())
+
+    return sql
+  },
+
   updateRequest: async (dataItem: any) => {
     let sql = `
                             UPDATE request_register_vendor SET

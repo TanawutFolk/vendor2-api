@@ -27,6 +27,7 @@ import { verifyVendorCode } from '../Common/VendorCodeVerification'
 import { GprCApprovalService } from '../_approval-GPRC/GprCApprovalService'
 import { isTaskManagerReassignable } from '../_task-manager/TaskManagerRules'
 import { prepareApprovalQueueSearchData } from './ApprovalQueueSearchData'
+import { findUnreachableWaitingSteps, loadWorkflowEdges } from './WorkflowReachability'
 import {
   getApprovalStepStatusIdentity,
   getRequestStateIdentity,
@@ -1158,17 +1159,23 @@ const handleNormalApproval = async (
     })
   )
 
-  // Waiting tasks ordered between the finished task and the next one belong to a branch that was not
-  // taken (GPR accepted jumps from PO PIC In Progress to Document Check, past Vendor Disagreed and
-  // Issue GPR B / C). Mark them Skipped now instead of leaving them Waiting until the request ends.
-  // A Re-check to PO PIC resets every later task to Pending, and a Skipped task can still be
+  // Waiting tasks the request can no longer reach belong to a branch that was not taken (GPR accepted
+  // jumps from PO PIC In Progress to Document Check, past Vendor Disagreed and Issue GPR B / C). Mark
+  // them Skipped now instead of leaving them Waiting until the request ends. Tasks still reachable from
+  // the next one stay Waiting: sending GPR B keeps Vendor Disagreed Waiting because GPR B / C can still
+  // lead there. A Re-check to PO PIC resets every later task to Pending, and a Skipped task can still be
   // activated, so the branch stays available.
-  const bypassedSteps = context.steps.filter(
-    (step) =>
-      step.step_order > currentStep.step_order &&
-      step.step_order < nextStep.step_order &&
-      step.approval_step_status_id === context.statusIdentity.approvalStep.pending
-  )
+  const isForwardMove = nextStep.step_order > currentStep.step_order
+  const workflowEdges = isForwardMove ? await loadWorkflowEdges(dataItem.REQUEST_REGISTER_VENDOR_ID) : []
+  const bypassedSteps =
+    findUnreachableWaitingSteps(context.steps, currentStep, nextStep, context.statusIdentity.approvalStep.pending, workflowEdges) ??
+    // Workflow graph unavailable: fall back to the tasks ordered between the finished task and the next one.
+    context.steps.filter(
+      (step) =>
+        step.step_order > currentStep.step_order &&
+        step.step_order < nextStep.step_order &&
+        step.approval_step_status_id === context.statusIdentity.approvalStep.pending
+    )
   for (const bypassedStep of bypassedSteps) {
     sqlList.push(
       await buildApprovalStepUpdateSql(context, {
