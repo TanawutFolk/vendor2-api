@@ -343,6 +343,8 @@ describe('GprCApprovalService approval flow transitions', () => {
     expect(recheckSql).toContain('RECHECK_REASON')
     expect(recheckSql).toContain('REQUEST_APPROVAL_STEP_ID = 200')
     expect(recheckSql).toContain('M_APPROVAL_STEP_STATUS_ID = 2')
+    // Returned to PO PIC: this round's Action Required notifications are removed in the same transaction.
+    expect(recheckSql).toMatch(/UPDATE REQUEST_VENDOR_GPR_C_ACTION_REQUIRED SET\s+INUSE = 0[\s\S]*WHERE REQUEST_VENDOR_GPR_C_FLOWS_ID = 11/)
     expect(flowStatusId).toBe(6)
     expect(gprStepStatusId).toBe(1)
 

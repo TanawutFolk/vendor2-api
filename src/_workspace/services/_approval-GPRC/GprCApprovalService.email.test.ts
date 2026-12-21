@@ -24,6 +24,7 @@ async function setup() {
           REQUEST_VENDOR_GPR_C_FLOWS_ID: 11,
           STEP_ORDER: 6,
           STEP_CODE: 'PM_MANAGER_APPROVER',
+          STEP_NAME: 'PM Manager Approver',
           APPROVER_EMPCODE: 'S00001',
           M_APPROVAL_STEP_STATUS_ID: 2,
           STEP_STATUS: 'in_progress',
@@ -202,6 +203,9 @@ describe('GprCApprovalService email notifications', () => {
     await flushPostCommit()
 
     expect(spies.rejected).toHaveBeenCalledTimes(1)
+    const [mailData, , mailOptions] = (spies.rejected as any).mock.calls[0]
+    expect(mailData.APPROVE_BY).toBe('S00001')
+    expect(mailOptions).toEqual({ rejectedAtStep: 'Issue GPR C - PM Manager Approver', ccGprCCircular: true })
     expect(spies.nextStep).not.toHaveBeenCalled()
   })
 })

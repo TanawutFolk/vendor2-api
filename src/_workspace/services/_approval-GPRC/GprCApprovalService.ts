@@ -3,7 +3,6 @@ import { ResultSetHeader, RowDataPacket } from 'mysql2'
 import sendEmail from '@src/config/sendEmail'
 import {
   email_ToUser_ActionRequired,
-  email_ToUser_ActionResult,
   email_ToGprCApprover_NextStep,
   email_ToRequester_GprCSetup,
   email_ToGprCApprover_FirstStep,
@@ -24,6 +23,7 @@ import {
 import { buildGprCBaseMailData as buildBaseMailData } from './GprCApprovalMailData'
 import { buildVendorSystemUrl } from '@utils/VendorSystemUrl'
 import { GROUP_CODE, mergeUniqueEmails, normalizeEmail } from '../_request-register/RegisterRequestWorkflowHelper'
+import { findUnreachableWaitingSteps, loadWorkflowEdges } from '../_approval-queue/WorkflowReachability'
 
 const getGprCMainWorkflowIdentity = async (workflowDefinitionId?: number) => {
   const [workflowStep, approvalStep, requestState, requestStatus] = await Promise.all([
@@ -489,44 +489,6 @@ const notifyActionRequired = async (requestId: number, step: any, action: any) =
   })
 }
 
-// Closes the "Email result" loop: once the assigned PIC records their Action Required result, notify
-// the GPR C approver (the judge) who raised it.
-const notifyActionResultRecorded = async (record: any) => {
-  const requestId = Number(getValue(record, 'REQUEST_REGISTER_VENDOR_ID', 'request_register_vendor_id'))
-  const stepId = Number(getValue(record, 'REQUEST_VENDOR_GPR_C_STEPS_ID', 'gpr_c_step_id'))
-  if (!requestId || !stepId) return
-
-  const stepRows = (await MySQLExecute.search(GprCApprovalSQL.getStepById({ REQUEST_VENDOR_GPR_C_STEPS_ID: stepId }))) as RowDataPacket[]
-  const step = stepRows[0]
-  const approverEmail = normalizeEmail(getValue(step, 'APPROVER_EMAIL', 'approver_email'))
-  if (!approverEmail) return
-
-  const approverName = normalizeValue(getValue(step, 'APPROVER_NAME', 'approver_name')) || 'Approver'
-  const summary = await getRequestSummary(requestId)
-  const mailData = buildBaseMailData(summary, requestId, approverName)
-  const stageLabel = normalizeValue(getValue(record, 'STAGE_NAME', 'stage_name', 'STAGE_CODE', 'stage_code')) || 'Action Required'
-  const resultStatus = normalizeValue(getValue(record, 'RESULT_STATUS', 'result_status'))
-  const resultRemark = normalizeValue(getValue(record, 'RESULT_REMARK', 'result_remark'))
-  const picName = normalizeValue(getValue(record, 'PIC_NAME', 'pic_name')) || 'GPR C Workflow'
-  const note = [resultStatus ? `Status: ${resultStatus}` : '', resultRemark].filter(Boolean).join(' — ')
-
-  await sendGprCEmail({
-    templateName: 'email_ToUser_ActionResult',
-    toEmail: approverEmail,
-    ccEmails: [],
-    subject: `[GPR C Action Result] ${mailData.requestNumber} - ${stageLabel}`,
-    requestId,
-    requestNumber: mailData.requestNumber,
-    html: email_ToUser_ActionResult({
-      ...mailData,
-      recipientName: approverName,
-      stageLabel,
-      note,
-      picName,
-    }),
-  })
-}
-
 const loadMainWorkflowTransition = async (
   requestId: number,
   currentStep: any,
@@ -662,6 +624,26 @@ const markMainIssueGprCApproved = async (requestId: number, actionBy: string, re
       UPDATE_BY: actionBy || 'SYSTEM',
     }),
   ]
+
+  // Once GPR C is approved the request can no longer reach Vendor Disagreed, which stayed Waiting
+  // while GPR B / C could still lead there. Skip it like any other branch that was not taken.
+  // Without the workflow graph nothing extra is skipped, as before.
+  const unreachableSteps =
+    findUnreachableWaitingSteps(steps, currentStep, nextStep, statusIdentity.approvalStep.pending, await loadWorkflowEdges(requestId)) || []
+  for (const unreachableStep of unreachableSteps) {
+    sqlList.push(
+      await GprCApprovalSQL.updateApprovalStep({
+        REQUEST_APPROVAL_STEP_ID: unreachableStep.step_id,
+        M_APPROVAL_STEP_STATUS_ID: statusIdentity.approvalStep.skipped,
+        M_APPROVAL_STEP_IN_PROGRESS_STATUS_ID: statusIdentity.approvalStep.inProgress,
+        M_APPROVAL_STEP_REJECTED_STATUS_ID: statusIdentity.approvalStep.rejected,
+        M_REQUEST_REJECTED_STATE_ID: statusIdentity.requestState.rejected,
+        M_REQUEST_IN_PROGRESS_STATE_ID: statusIdentity.requestState.inProgress,
+        M_REQUEST_REJECTED_STATUS_ID: statusIdentity.requestStatus.rejected,
+        UPDATE_BY: actionBy || 'SYSTEM',
+      })
+    )
+  }
 
   await executeGuardedMainWorkflow(requestId, currentStep, context, actionBy, statusIdentity.requestState.inProgress, sqlList)
   return nextStep
@@ -806,6 +788,11 @@ const markMainIssueGprCRecheckToPic = async (requestId: number, flowId: number, 
       REJECTED_AT: null,
       REJECTED_BY: '',
       REJECTED_REMARK: '',
+      UPDATE_BY: actionBy,
+    }),
+    // Returned to PO PIC: drop this round's Action Required notifications so it starts clean.
+    GprCApprovalSQL.deactivateActionRequiredByFlow({
+      REQUEST_VENDOR_GPR_C_FLOWS_ID: flowId,
       UPDATE_BY: actionBy,
     }),
     await GprCApprovalSQL.updateApprovalStep({
@@ -977,7 +964,11 @@ export const GprCApprovalService = {
       if (!flow) return response(true, 'No GPR C flow found', { flow: null, steps: [], action_required: [] }, 'Get GPR C Flow', 0)
       const flowId = Number(getValue(flow, 'REQUEST_VENDOR_GPR_C_FLOWS_ID', 'gpr_c_flow_id'))
       const steps = await getStepsByFlow(flowId)
-      return response(true, 'GPR C flow loaded', { flow, steps }, 'Get GPR C Flow')
+      // Display-only list: a failure here must not stop the GPR C flow itself from loading.
+      const actionRequired = ((await MySQLExecute.search(
+        GprCApprovalSQL.getActionRequiredByFlow({ REQUEST_VENDOR_GPR_C_FLOWS_ID: flowId })
+      ).catch(() => [])) || []) as RowDataPacket[]
+      return response(true, 'GPR C flow loaded', { flow, steps, action_required: actionRequired }, 'Get GPR C Flow')
     } catch (error: any) {
       return response(false, error?.message || 'Failed to get GPR C flow', [], 'Get GPR C Flow Failed', 0)
     }
@@ -1059,23 +1050,6 @@ export const GprCApprovalService = {
     }
   },
 
-  getActionRequiredQueue: async (dataItem: any) => {
-    try {
-      const picEmail = normalizeEmail(dataItem.PIC_EMAIL)
-      if (!picEmail) throw new Error('Missing pic_email')
-      const [countSql, dataSql] = GprCApprovalSQL.getActionRequiredQueueByPicEmailPaginated({
-        ...dataItem,
-        PIC_EMAIL: picEmail,
-      })
-      const totalCountRows = (await MySQLExecute.search(countSql)) as RowDataPacket[]
-      const rows = (await MySQLExecute.search(dataSql)) as RowDataPacket[]
-      const totalCount = Number(totalCountRows[0]?.TOTAL_COUNT || 0)
-      return response(true, 'GPR C Action Required queue loaded', rows, 'Get GPR C Action Required Queue', totalCount)
-    } catch (error: any) {
-      return response(false, error?.message || 'Failed to get GPR C Action Required queue', [], 'Get GPR C Action Required Queue Failed', 0)
-    }
-  },
-
   submitSetup: async (dataItem: any) => {
     try {
       const requestId = Number(dataItem.REQUEST_REGISTER_VENDOR_ID)
@@ -1130,6 +1104,11 @@ export const GprCApprovalService = {
           UPDATE_BY: updateBy,
         }),
         GprCApprovalSQL.deactivateStepsByFlow({
+          REQUEST_VENDOR_GPR_C_FLOWS_ID: flowId,
+          UPDATE_BY: updateBy,
+        }),
+        // A new GPR C round (e.g. after the request was returned from a later step) starts without old Action Required.
+        GprCApprovalSQL.deactivateActionRequiredByFlow({
           REQUEST_VENDOR_GPR_C_FLOWS_ID: flowId,
           UPDATE_BY: updateBy,
         }),
@@ -1384,6 +1363,7 @@ export const GprCApprovalService = {
         }),
       ])
       const rejectedStep = await markMainIssueGprCRejected(requestId, actionBy, remark)
+      const gprCStepName = normalizeValue(currentStep.STEP_NAME || currentStep.step_name || currentStep.STEP_CODE || currentStep.step_code)
       await runGprCPostCommitTasks(
         [
           () =>
@@ -1394,7 +1374,8 @@ export const GprCApprovalService = {
                 APPROVE_BY: actionBy,
                 UPDATE_BY: actionBy,
               },
-              rejectedStep
+              rejectedStep,
+              { rejectedAtStep: gprCStepName ? `Issue GPR C - ${gprCStepName}` : 'Issue GPR C', ccGprCCircular: true }
             ),
         ],
         requestId
@@ -1411,8 +1392,8 @@ export const GprCApprovalService = {
       if (!requestId) throw new Error('Missing request_id')
       const actionBy = normalizeValue(dataItem.ACTION_BY || dataItem.UPDATE_BY)
       if (!actionBy) throw new Error('Missing action_by')
-      const picEmail = normalizeEmail(dataItem.PIC_EMAIL)
-      if (!picEmail) throw new Error('PIC email is required')
+      const picEmpcode = normalizeValue(dataItem.PIC_EMPCODE)
+      if (!picEmpcode) throw new Error('PIC employee code is required')
 
       const flow = await getFlowByRequest(requestId)
       if (!flow) throw new Error('GPR C flow not found')
@@ -1426,6 +1407,8 @@ export const GprCApprovalService = {
       if (normalizeValue(currentStep.APPROVER_EMPCODE || currentStep.approver_empcode) !== actionBy) {
         throw new Error(`Unauthorized: current GPR C step requires ${currentStep.APPROVER_EMPCODE || currentStep.approver_empcode}`)
       }
+      // Name and email come from the person directory by employee code, never from the browser.
+      const pic = await getMemberProfile(picEmpcode)
       const actionResult = await getActionResultStatusIdentity()
 
       const insertSql = GprCApprovalSQL.insertActionRequired({
@@ -1434,8 +1417,9 @@ export const GprCApprovalService = {
         REQUEST_REGISTER_VENDOR_ID: requestId,
         STAGE_CODE: currentStepCode,
         STAGE_NAME: currentStep.STEP_NAME || currentStep.step_name,
-        PIC_NAME: normalizeValue(dataItem.PIC_NAME),
-        PIC_EMAIL: picEmail,
+        PIC_EMPCODE: pic.empcode,
+        PIC_NAME: pic.name,
+        PIC_EMAIL: pic.email,
         REQUIRED_DETAIL: normalizeValue(dataItem.REQUIRED_DETAIL || dataItem.REMARK),
         M_ACTION_RESULT_STATUS_ID: actionResult.pending,
         CREATE_BY: actionBy,
@@ -1447,8 +1431,9 @@ export const GprCApprovalService = {
       )) as RowDataPacket[]
       const actionRecord = savedActionRows[0] || {
         action_required_id: insertResult.insertId,
-        pic_name: normalizeValue(dataItem.PIC_NAME),
-        pic_email: picEmail,
+        pic_empcode: pic.empcode,
+        pic_name: pic.name,
+        pic_email: pic.email,
         required_detail: normalizeValue(dataItem.REQUIRED_DETAIL || dataItem.REMARK),
       }
       await runGprCPostCommitTasks([() => notifyActionRequired(requestId, currentStep, actionRecord)], requestId)
@@ -1456,40 +1441,6 @@ export const GprCApprovalService = {
       return response(true, 'Action Required sent successfully. GPR C step is still pending approval.', actionRecord, 'GPR C Action Required')
     } catch (error: any) {
       return response(false, error?.message || 'Failed to send Action Required', [], 'GPR C Action Required Failed', 0)
-    }
-  },
-
-  recordActionResult: async (dataItem: any) => {
-    try {
-      const actionRequiredId = Number(dataItem.REQUEST_VENDOR_GPR_C_ACTION_REQUIRED_ID)
-      if (!actionRequiredId) throw new Error('Missing action_required_id')
-      const updateBy = normalizeValue(dataItem.RESULT_BY || dataItem.UPDATE_BY)
-      if (!updateBy) throw new Error('Missing result_by')
-      const actionResultStatusId = Number(dataItem.M_ACTION_RESULT_STATUS_ID)
-      if (!Number.isInteger(actionResultStatusId) || actionResultStatusId <= 0) {
-        throw new Error('Invalid action result status ID')
-      }
-      const updateResult = (await MySQLExecute.execute(
-        GprCApprovalSQL.updateActionRequiredResult({
-          REQUEST_VENDOR_GPR_C_ACTION_REQUIRED_ID: actionRequiredId,
-          M_ACTION_RESULT_STATUS_ID: actionResultStatusId,
-          RESULT_REMARK: normalizeValue(dataItem.RESULT_REMARK),
-          RESULT_BY: updateBy,
-          UPDATE_BY: updateBy,
-        })
-      )) as ResultSetHeader
-      if (!updateResult.affectedRows) {
-        throw new Error('Action result status ID was not found or is inactive')
-      }
-      const sql = GprCApprovalSQL.getActionRequiredById({ REQUEST_VENDOR_GPR_C_ACTION_REQUIRED_ID: actionRequiredId })
-      const rows = (await MySQLExecute.search(sql)) as RowDataPacket[]
-      const record = rows[0] || {}
-      // Email the recorded result back to the GPR C approver who raised the Action Required.
-      const notifyRequestId = Number(getValue(record, 'REQUEST_REGISTER_VENDOR_ID', 'request_register_vendor_id'))
-      await runGprCPostCommitTasks([() => notifyActionResultRecorded(record)], notifyRequestId)
-      return response(true, 'Action Required result recorded', record, 'Record GPR C Action Result')
-    } catch (error: any) {
-      return response(false, error?.message || 'Failed to record Action Required result', [], 'Record GPR C Action Result Failed', 0)
     }
   },
 

@@ -159,20 +159,12 @@ describe('GprCApprovalSQL normalized circular members', () => {
       ACTION_TYPE: 'REJECTED',
       UPDATE_BY: 'S00001',
     })
-    const actionSql = GprCApprovalSQL.updateActionRequiredResult({
-      REQUEST_VENDOR_GPR_C_ACTION_REQUIRED_ID: 3,
-      M_ACTION_RESULT_STATUS_ID: 37,
-      RESULT_BY: 'S00001',
-      UPDATE_BY: 'S00001',
-    })
     const queueSql = GprCApprovalSQL.getTaskManagerQueue()
 
     expect(flowSql).toContain('M_GPR_C_FLOW_STATUS_ID = 4')
     expect(stepSql).toContain('M_APPROVAL_STEP_STATUS_ID = 4')
     expect(flowSql).not.toContain("STATUS_CODE = 'APPROVED'")
     expect(stepSql).not.toContain("STATUS_CODE = 'REJECTED'")
-    expect(actionSql).toContain('M_ACTION_RESULT_STATUS_ID = 37')
-    expect(actionSql).toContain('status_master.M_ACTION_RESULT_STATUS_ID = 37')
     expect(queueSql).toContain("status_master.STATUS_CODE = 'IN_PROGRESS'")
     expect(queueSql).toContain("flow_status_master.STATUS_CODE = 'IN_PROGRESS'")
   })
@@ -197,5 +189,48 @@ describe('GprCApprovalSQL normalized circular members', () => {
     expect(transitionSql).not.toContain('dataItem.')
     expect(approverSql).toContain('REQUEST_APPROVAL_STEP_ID = 200')
     expect(approverSql).toContain("APPROVER_EMPCODE = 'S00007'")
+  })
+})
+
+describe('GprCApprovalSQL Action Required notifications', () => {
+  test('stores the PIC employee code with the Action Required', () => {
+    const sql = GprCApprovalSQL.insertActionRequired({
+      REQUEST_VENDOR_GPR_C_FLOWS_ID: 1,
+      REQUEST_VENDOR_GPR_C_STEPS_ID: 2,
+      STAGE_CODE: 'PRODUCT_GROUP_CHECKER',
+      STAGE_NAME: '980MM (9M) Checker',
+      PIC_EMPCODE: 'S094',
+      PIC_NAME: 'PIC Name',
+      PIC_EMAIL: 'pic@example.com',
+      REQUIRED_DETAIL: 'Need document',
+      M_ACTION_RESULT_STATUS_ID: 1,
+      CREATE_BY: 'S00823',
+      UPDATE_BY: 'S00823',
+    })
+
+    expect(sql).toContain('PIC_EMPCODE,')
+    expect(sql).toContain("'S094'")
+    expect(sql).toContain("'pic@example.com'")
+    expect(sql).not.toContain('dataItem.')
+  })
+
+  test('lists the notifications of a flow without any result status', () => {
+    const sql = GprCApprovalSQL.getActionRequiredByFlow({ REQUEST_VENDOR_GPR_C_FLOWS_ID: 9 })
+
+    expect(sql).toContain('ar.REQUEST_VENDOR_GPR_C_FLOWS_ID = 9')
+    expect(sql).toContain('ar.INUSE = 1')
+    expect(sql).toContain('ar.PIC_EMPCODE')
+    expect(sql).not.toContain('RESULT_STATUS')
+    expect(sql).not.toContain('dataItem.')
+  })
+
+  test('removes every active notification of a flow', () => {
+    const sql = GprCApprovalSQL.deactivateActionRequiredByFlow({ REQUEST_VENDOR_GPR_C_FLOWS_ID: 9, UPDATE_BY: 'S00823' })
+
+    expect(sql).toContain('UPDATE REQUEST_VENDOR_GPR_C_ACTION_REQUIRED SET')
+    expect(sql).toContain('INUSE = 0')
+    expect(sql).toContain('WHERE REQUEST_VENDOR_GPR_C_FLOWS_ID = 9')
+    expect(sql).toContain("UPDATE_BY = 'S00823'")
+    expect(sql).not.toContain('dataItem.')
   })
 })

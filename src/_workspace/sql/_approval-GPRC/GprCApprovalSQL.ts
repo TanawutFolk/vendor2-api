@@ -491,6 +491,7 @@ export const GprCApprovalSQL = {
                 REQUEST_VENDOR_GPR_C_STEPS_ID,
                 STAGE_CODE,
                 STAGE_NAME,
+                PIC_EMPCODE,
                 PIC_NAME,
                 PIC_EMAIL,
                 REQUIRED_DETAIL,
@@ -505,6 +506,7 @@ export const GprCApprovalSQL = {
                 dataItem.REQUEST_VENDOR_GPR_C_STEPS_ID,
                 'dataItem.STAGE_CODE',
                 'dataItem.STAGE_NAME',
+                'dataItem.PIC_EMPCODE',
                 'dataItem.PIC_NAME',
                 'dataItem.PIC_EMAIL',
                 'dataItem.REQUIRED_DETAIL',
@@ -520,6 +522,7 @@ export const GprCApprovalSQL = {
     sql = sql.replaceAll('dataItem.REQUEST_VENDOR_GPR_C_STEPS_ID', GprCApprovalSQL.num(dataItem.REQUEST_VENDOR_GPR_C_STEPS_ID).toString())
     sql = sql.replaceAll('dataItem.STAGE_CODE', dataItem.STAGE_CODE)
     sql = sql.replaceAll('dataItem.STAGE_NAME', dataItem.STAGE_NAME)
+    sql = sql.replaceAll('dataItem.PIC_EMPCODE', escapeSqlText(dataItem.PIC_EMPCODE))
     sql = sql.replaceAll('dataItem.PIC_NAME', dataItem.PIC_NAME)
     sql = sql.replaceAll('dataItem.PIC_EMAIL', dataItem.PIC_EMAIL)
     sql = sql.replaceAll('dataItem.REQUIRED_DETAIL', dataItem.REQUIRED_DETAIL)
@@ -532,48 +535,10 @@ export const GprCApprovalSQL = {
     sql = sql.replaceAll('dataItem.UPDATE_BY', dataItem.UPDATE_BY || dataItem.CREATE_BY || 'SYSTEM')
     return sql
   },
-  updateActionRequiredResult: (dataItem: any) => {
-    const actionResultStatusId = GprCApprovalSQL.num(dataItem.M_ACTION_RESULT_STATUS_ID)
-    if (!actionResultStatusId) throw new Error('Invalid action result status ID')
-
-    let sql = `
-            UPDATE REQUEST_VENDOR_GPR_C_ACTION_REQUIRED SET
-                M_ACTION_RESULT_STATUS_ID = dataItem.M_ACTION_RESULT_STATUS_ID,
-                RESULT_REMARK = 'dataItem.RESULT_REMARK',
-                RESULT_BY = 'dataItem.RESULT_BY',
-                RESULT_AT = NOW(),
-                DESCRIPTION = LEFT(COALESCE(
-                    NULLIF('dataItem.RESULT_REMARK', ''),
-                    (SELECT status_master.STATUS_LABEL_EN
-                     FROM m_action_result_status status_master
-                     WHERE status_master.M_ACTION_RESULT_STATUS_ID = dataItem.M_ACTION_RESULT_STATUS_ID
-                       AND status_master.INUSE = 1
-                     LIMIT 1)
-                ), 100),
-                UPDATE_BY = 'dataItem.UPDATE_BY',
-                UPDATE_DATE = NOW()
-            WHERE REQUEST_VENDOR_GPR_C_ACTION_REQUIRED_ID = dataItem.REQUEST_VENDOR_GPR_C_ACTION_REQUIRED_ID
-              AND INUSE = 1
-              AND EXISTS (
-                  SELECT 1
-                  FROM m_action_result_status status_master
-                  WHERE status_master.M_ACTION_RESULT_STATUS_ID = dataItem.M_ACTION_RESULT_STATUS_ID
-                    AND status_master.INUSE = 1
-              )
-        `
-    sql = sql.replaceAll('dataItem.M_ACTION_RESULT_STATUS_ID', actionResultStatusId.toString())
-    sql = sql.replaceAll('dataItem.RESULT_REMARK', dataItem.RESULT_REMARK)
-    sql = sql.replaceAll('dataItem.RESULT_BY', dataItem.RESULT_BY)
-    sql = sql.replaceAll('dataItem.UPDATE_BY', dataItem.UPDATE_BY || dataItem.RESULT_BY || 'SYSTEM')
-    sql = sql.replaceAll('dataItem.REQUEST_VENDOR_GPR_C_ACTION_REQUIRED_ID', GprCApprovalSQL.num(dataItem.REQUEST_VENDOR_GPR_C_ACTION_REQUIRED_ID).toString())
-    return sql
-  },
-
   getActionRequiredById: (dataItem: any) => {
     let sql = `
             SELECT
                 ar.*,
-                dataItem.ACTION_RESULT_STATUS_SQL AS RESULT_STATUS,
                 f.REQUEST_REGISTER_VENDOR_ID
             FROM REQUEST_VENDOR_GPR_C_ACTION_REQUIRED ar
                 JOIN REQUEST_VENDOR_GPR_C_FLOWS f
@@ -582,150 +547,48 @@ export const GprCApprovalSQL = {
               AND ar.INUSE = 1
             LIMIT 1
         `
-    sql = sql.replaceAll('dataItem.ACTION_RESULT_STATUS_SQL', String(GprStatusSqlSnippets.actionResultStatusCodeExpr('ar')))
     sql = sql.replaceAll('dataItem.REQUEST_VENDOR_GPR_C_ACTION_REQUIRED_ID', GprCApprovalSQL.num(dataItem.REQUEST_VENDOR_GPR_C_ACTION_REQUIRED_ID).toString())
     return sql
   },
-  getActionRequiredQueueByPicEmail: (dataItem: any) => {
+  // Action Required is a notification log only (no result tracking): every one sent in the current GPR C round, newest first.
+  getActionRequiredByFlow: (dataItem: any) => {
     let sql = `
             SELECT
-                ar.*,
-                dataItem.ACTION_RESULT_STATUS_SQL AS RESULT_STATUS,
-                dataItem.GPR_C_FLOW_STATUS_SQL AS FLOW_STATUS,
-                f.CURRENT_STEP_CODE,
-                s.STEP_NAME,
-                rr.REQUEST_NUMBER,
-                dataItem.REQUEST_STATUS_SQL AS REQUEST_STATUS,
-                v.COMPANY_NAME
+                ar.REQUEST_VENDOR_GPR_C_ACTION_REQUIRED_ID,
+                ar.REQUEST_VENDOR_GPR_C_FLOWS_ID,
+                ar.REQUEST_VENDOR_GPR_C_STEPS_ID,
+                ar.STAGE_CODE,
+                ar.STAGE_NAME,
+                ar.PIC_EMPCODE,
+                ar.PIC_NAME,
+                ar.REQUIRED_DETAIL,
+                ar.SENT_AT,
+                ar.CREATE_BY,
+                CASE WHEN s.APPROVER_EMPCODE = ar.CREATE_BY THEN s.APPROVER_NAME ELSE NULL END AS REQUESTED_BY_NAME
             FROM REQUEST_VENDOR_GPR_C_ACTION_REQUIRED ar
-                JOIN REQUEST_VENDOR_GPR_C_FLOWS f
-                    ON f.REQUEST_VENDOR_GPR_C_FLOWS_ID = ar.REQUEST_VENDOR_GPR_C_FLOWS_ID
-                    AND f.INUSE = 1
                 LEFT JOIN REQUEST_VENDOR_GPR_C_STEPS s
                     ON s.REQUEST_VENDOR_GPR_C_STEPS_ID = ar.REQUEST_VENDOR_GPR_C_STEPS_ID
-                JOIN request_register_vendor rr
-                    ON rr.REQUEST_REGISTER_VENDOR_ID = f.REQUEST_REGISTER_VENDOR_ID
-                LEFT JOIN vendors v
-                    ON v.VENDORS_ID = rr.VENDORS_ID
-            WHERE ar.INUSE = 1
-              AND LOWER(ar.PIC_EMAIL) = LOWER('dataItem.PIC_EMAIL')
-              AND ar.M_ACTION_RESULT_STATUS_ID IN (
-                  dataItem.NON_TERMINAL_ACTION_RESULT_STATUS_IDS_SQL
-              )
+            WHERE ar.REQUEST_VENDOR_GPR_C_FLOWS_ID = dataItem.REQUEST_VENDOR_GPR_C_FLOWS_ID
+              AND ar.INUSE = 1
             ORDER BY ar.SENT_AT DESC, ar.REQUEST_VENDOR_GPR_C_ACTION_REQUIRED_ID DESC
         `
-    sql = sql.replaceAll('dataItem.ACTION_RESULT_STATUS_SQL', String(GprStatusSqlSnippets.actionResultStatusCodeExpr('ar')))
-    sql = sql.replaceAll('dataItem.GPR_C_FLOW_STATUS_SQL', String(GprStatusSqlSnippets.flowStatusCodeExpr('f')))
-    sql = sql.replaceAll('dataItem.REQUEST_STATUS_SQL', String(RequestStatusSqlSnippets.requestStatusExpr('rr')))
-    sql = sql.replaceAll('dataItem.NON_TERMINAL_ACTION_RESULT_STATUS_IDS_SQL', String(GprStatusSqlSnippets.nonTerminalActionResultStatusIdsExpr()))
-    sql = sql.replaceAll('dataItem.PIC_EMAIL', dataItem.PIC_EMAIL)
+    sql = sql.replaceAll('dataItem.REQUEST_VENDOR_GPR_C_FLOWS_ID', GprCApprovalSQL.num(dataItem.REQUEST_VENDOR_GPR_C_FLOWS_ID).toString())
     return sql
   },
-
-  getActionRequiredQueueByPicEmailPaginated: (dataItem: any) => {
-    let actionResultStatusSql = 't.M_ACTION_RESULT_STATUS_ID IN (dataItem.ACTION_RESULT_STATUS_IDS)'
-    actionResultStatusSql = actionResultStatusSql.replaceAll(
-      'dataItem.ACTION_RESULT_STATUS_IDS',
-      GprStatusSqlSnippets.nonTerminalActionResultStatusIdsExpr(),
-    )
-
-    const conditions = [
-      't.PIC_EMAIL_NORMALIZED = LOWER(\'dataItem.PIC_EMAIL\')',
-      actionResultStatusSql,
-      ...GprCApprovalSQL.buildKeywordConditions(dataItem, {
-        request_number: ['t.REQUEST_NUMBER', 'CAST(t.REQUEST_REGISTER_VENDOR_ID AS CHAR)'],
-        vendor_name: ['t.COMPANY_NAME'],
-        step_keyword: ['t.STAGE_NAME', 't.STAGE_CODE'],
-      }),
-      ...GprCApprovalSQL.buildIdConditions(dataItem, {
-        M_REQUEST_STATUS_ID: 't.M_REQUEST_STATUS_ID',
-      }),
-      ...GprCApprovalSQL.buildColumnFilterConditions(dataItem, {
-        request_number: 't.REQUEST_NUMBER',
-        company_name: 't.COMPANY_NAME',
-        STAGE_NAME: 't.STAGE_NAME',
-        STAGE_CODE: 't.STAGE_CODE',
-        REQUIRED_DETAIL: 't.REQUIRED_DETAIL',
-        M_ACTION_RESULT_STATUS_ID: 't.M_ACTION_RESULT_STATUS_ID',
-      }),
-    ]
-
-    let whereClause = ''
-    if (conditions.length > 0) {
-      whereClause = 'WHERE dataItem.CONDITIONS'
-      whereClause = whereClause.replaceAll('dataItem.CONDITIONS', conditions.join('\n              AND '))
-    }
-    const orderClause = GprCApprovalSQL.buildOrderClause(
-      dataItem,
-      {
-        REQUEST_VENDOR_GPR_C_ACTION_REQUIRED_ID: 't.REQUEST_VENDOR_GPR_C_ACTION_REQUIRED_ID',
-        request_number: 't.REQUEST_NUMBER',
-        company_name: 't.COMPANY_NAME',
-        STAGE_NAME: 't.STAGE_NAME',
-        STAGE_CODE: 't.STAGE_CODE',
-        REQUIRED_DETAIL: 't.REQUIRED_DETAIL',
-        M_ACTION_RESULT_STATUS_ID: 't.M_ACTION_RESULT_STATUS_ID',
-        SENT_AT: 't.SENT_AT',
-      },
-      't.SENT_AT DESC, t.REQUEST_VENDOR_GPR_C_ACTION_REQUIRED_ID DESC'
-    )
-    const offset = GprCApprovalSQL.num(dataItem.START)
-    const limit = GprCApprovalSQL.num(dataItem.LIMIT) || 20
-    let innerQuery = `
-            (
-                SELECT
-                    ar.*,
-                    dataItem.ACTION_RESULT_STATUS_SQL AS RESULT_STATUS,
-                    f.REQUEST_REGISTER_VENDOR_ID,
-                    LOWER(ar.PIC_EMAIL) AS PIC_EMAIL_NORMALIZED,
-                    dataItem.GPR_C_FLOW_STATUS_SQL AS FLOW_STATUS,
-                    f.CURRENT_STEP_CODE,
-                    s.STEP_NAME,
-                    rr.REQUEST_NUMBER,
-                    rr.CURRENT_M_REQUEST_STATUS_ID AS M_REQUEST_STATUS_ID,
-                    dataItem.REQUEST_STATUS_SQL AS REQUEST_STATUS,
-                    v.COMPANY_NAME
-                FROM REQUEST_VENDOR_GPR_C_ACTION_REQUIRED ar
-                    JOIN REQUEST_VENDOR_GPR_C_FLOWS f
-                        ON f.REQUEST_VENDOR_GPR_C_FLOWS_ID = ar.REQUEST_VENDOR_GPR_C_FLOWS_ID
-                        AND f.INUSE = 1
-                    LEFT JOIN REQUEST_VENDOR_GPR_C_STEPS s
-                        ON s.REQUEST_VENDOR_GPR_C_STEPS_ID = ar.REQUEST_VENDOR_GPR_C_STEPS_ID
-                    JOIN request_register_vendor rr
-                        ON rr.REQUEST_REGISTER_VENDOR_ID = f.REQUEST_REGISTER_VENDOR_ID
-                    LEFT JOIN vendors v
-                    ON v.VENDORS_ID = rr.VENDORS_ID
-                WHERE ar.INUSE = 1
-            ) t
+  // When the request is returned (Re-check with PO PIC) or a new GPR C round is set up, the earlier
+  // Action Required notifications are removed so the round starts clean (INUSE = 0, like other removals).
+  deactivateActionRequiredByFlow: (dataItem: any) => {
+    let sql = `
+            UPDATE REQUEST_VENDOR_GPR_C_ACTION_REQUIRED SET
+                INUSE = 0,
+                UPDATE_BY = 'dataItem.UPDATE_BY',
+                UPDATE_DATE = NOW()
+            WHERE REQUEST_VENDOR_GPR_C_FLOWS_ID = dataItem.REQUEST_VENDOR_GPR_C_FLOWS_ID
+              AND INUSE = 1
         `
-    innerQuery = innerQuery.replaceAll('dataItem.ACTION_RESULT_STATUS_SQL', String(GprStatusSqlSnippets.actionResultStatusCodeExpr('ar')))
-    innerQuery = innerQuery.replaceAll('dataItem.GPR_C_FLOW_STATUS_SQL', String(GprStatusSqlSnippets.flowStatusCodeExpr('f')))
-    innerQuery = innerQuery.replaceAll('dataItem.REQUEST_STATUS_SQL', String(RequestStatusSqlSnippets.requestStatusExpr('rr')))
-
-    let countSql = `
-            SELECT COUNT(*) AS TOTAL_COUNT
-            FROM dataItem.INNERQUERY
-            dataItem.WHERECLAUSE
-        `
-
-    let dataSql = `
-            SELECT t.*
-            FROM dataItem.INNERQUERY
-            dataItem.WHERECLAUSE
-            ORDER BY dataItem.ORDERCLAUSE
-            LIMIT dataItem.LIMIT OFFSET dataItem.OFFSET
-        `
-    countSql = countSql.replaceAll('dataItem.INNERQUERY', innerQuery)
-    countSql = countSql.replaceAll('dataItem.WHERECLAUSE', whereClause)
-    countSql = countSql.replaceAll('dataItem.PIC_EMAIL', dataItem.PIC_EMAIL)
-    dataSql = dataSql.replaceAll('dataItem.INNERQUERY', innerQuery)
-    dataSql = dataSql.replaceAll('dataItem.WHERECLAUSE', whereClause)
-    dataSql = dataSql.replaceAll('dataItem.ORDERCLAUSE', orderClause)
-    dataSql = dataSql.replaceAll('dataItem.LIMIT', limit.toString())
-    dataSql = dataSql.replaceAll('dataItem.OFFSET', offset.toString())
-    dataSql = dataSql.replaceAll('dataItem.PIC_EMAIL', dataItem.PIC_EMAIL)
-
-    return [countSql, dataSql]
+    sql = sql.replaceAll('dataItem.UPDATE_BY', escapeSqlText(dataItem.UPDATE_BY || 'SYSTEM'))
+    sql = sql.replaceAll('dataItem.REQUEST_VENDOR_GPR_C_FLOWS_ID', GprCApprovalSQL.num(dataItem.REQUEST_VENDOR_GPR_C_FLOWS_ID).toString())
+    return sql
   },
 
   getQueueByApprover: (dataItem: any) => {
