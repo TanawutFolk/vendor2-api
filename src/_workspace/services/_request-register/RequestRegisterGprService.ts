@@ -3,7 +3,7 @@ import { RequestRegisterPageSQL } from '../../sql/_request-register/RequestRegis
 import { GprCApprovalService } from '../_approval-GPRC/GprCApprovalService'
 import { ResultSetHeader } from 'mysql2'
 import { verifyVendorCode } from '../Common/VendorCodeVerification'
-import { generateVendorCodeForRequest } from '../Common/VendorCodeGenerator'
+import { findVendorCodeForRequest } from '../Common/VendorCodeGenerator'
 import { getApprovalStepStatusIdentity, getWorkflowStepIdentity } from '../_status-master/StatusIdentityService'
 
 const getSelectionSheetWorkflowIdentity = async () => {
@@ -354,12 +354,12 @@ export const RequestRegisterGprService = {
 
   generateVendorCode: async (dataItem: any) => {
     try {
-      const generated = await generateVendorCodeForRequest({ REQUEST_REGISTER_VENDOR_ID: dataItem.REQUEST_REGISTER_VENDOR_ID })
+      const found = await findVendorCodeForRequest({ REQUEST_REGISTER_VENDOR_ID: dataItem.REQUEST_REGISTER_VENDOR_ID })
 
       return {
         Status: true,
-        Message: 'Vendor Code generated',
-        ResultOnDb: generated,
+        Message: 'Vendor Code found in PRONES',
+        ResultOnDb: found,
         MethodOnDb: 'Generate Vendor Code',
         TotalCountOnDb: 1,
       }

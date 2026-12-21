@@ -8,6 +8,8 @@ describe('VendorCodeSQL', () => {
     expect(sql).toContain('FFT.T_TRADE_MS')
     expect(sql).toContain('I_DL_CD LIKE :CODE_LIKE')
     expect(sql).toContain('I_ENTRY_DATE_TIME AS ENTERED_AT')
+    expect(sql).toContain('RTRIM(I_DL_ARG_DESC) AS VENDOR_NAME')
+    expect(sql).toContain('RTRIM(I_DL_DESC) AS VENDOR_FULL_NAME')
   })
 
   test('loads the vendor linked to the request', () => {
@@ -47,5 +49,28 @@ describe('VendorCodeSQL', () => {
     expect(sql).toContain('I_DL_CD LIKE :VENDOR_CODE_LIKE')
     expect(sql).toContain('RTRIM(I_DL_CD) = :VENDOR_CODE')
     expect(sql).not.toContain("'20030%'")
+  })
+
+  test('looks up the PRONES test table (t_trade_ms) by exact code, escaped', () => {
+    const sql = VendorCodeSQL.getLocalPronesVendorByCode({ VENDOR_CODE: '20031TST01' })
+    const injected = VendorCodeSQL.getLocalPronesVendorByCode({ VENDOR_CODE: "20030' OR '1'='1" })
+
+    expect(sql).toMatch(/FROM\s+t_trade_ms\s/)
+    expect(sql).toContain("RTRIM(I_DL_CD) = '20031TST01'")
+    expect(sql).toContain('AS VENDOR_NAME')
+    expect(sql).not.toContain('FFT.T_TRADE_MS')
+    expect(sql).not.toContain('dataItem.')
+    expect(injected).toContain("RTRIM(I_DL_CD) = '20030'' OR ''1''=''1'")
+  })
+
+  test('lists PRONES test table codes by prefix + first letter, with the entry time', () => {
+    const sql = VendorCodeSQL.getLocalPronesCodesByStart({ CODE_LIKE: '20030W%' })
+
+    expect(sql).toContain("I_DL_CD LIKE '20030W%'")
+    expect(sql).toContain('I_ENTRY_DATE_TIME AS ENTERED_AT')
+    expect(sql).toContain('RTRIM(I_DL_ARG_DESC) AS VENDOR_NAME')
+    expect(sql).toContain('RTRIM(I_DL_DESC) AS VENDOR_FULL_NAME')
+    expect(sql).toContain('t_trade_ms')
+    expect(sql).not.toContain('dataItem.')
   })
 })

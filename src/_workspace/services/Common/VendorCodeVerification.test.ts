@@ -9,6 +9,7 @@ type SetupOptions = {
   usage?: Record<string, unknown> | null
   pronesRows?: Record<string, unknown>[]
   pronesError?: Error
+  localRows?: Record<string, unknown>[]
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -17,6 +18,7 @@ async function setup(options: SetupOptions = {}) {
     return { rows: options.pronesRows ?? [] }
   })
   const search = mock(async (query: string) => {
+    if (query.includes('t_trade_ms')) return options.localRows ?? []
     if (query.includes('USAGE_SOURCE')) return options.usage ? [options.usage] : []
     if (query.includes('v.VENDOR_REGION')) {
       return [{ VENDORS_ID: 55, COMPANY_NAME: options.companyName ?? 'ABC Company Limited', VENDOR_REGION: options.vendorRegion ?? 'Oversea' }]
@@ -113,5 +115,64 @@ describe('verifyVendorCode', () => {
       'Vendor Code must start with 20030',
     )
     expect(searchOracle).not.toHaveBeenCalled()
+  })
+})
+
+// PRONES_SOURCE=LOCAL (test environments): the same checks read the t_trade_ms copy in our MySQL schema instead of Oracle.
+const withPronesSource = async (value: string | undefined, run: () => Promise<void>) => {
+  const previous = process.env.PRONES_SOURCE
+  if (value === undefined) delete process.env.PRONES_SOURCE
+  else process.env.PRONES_SOURCE = value
+  try {
+    await run()
+  } finally {
+    if (previous === undefined) delete process.env.PRONES_SOURCE
+    else process.env.PRONES_SOURCE = previous
+  }
+}
+
+describe('verifyVendorCode with PRONES_SOURCE=LOCAL', () => {
+  test('accepts a code found in the t_trade_ms test table without calling Oracle', async () => {
+    await withPronesSource('LOCAL', async () => {
+      const { verifyVendorCode, search, searchOracle } = await setup({
+        localRows: [{ VENDOR_CODE: '20031TST01', VENDOR_NAME: 'TEST VENDOR' }],
+      })
+
+      const result = await verifyVendorCode({ REQUEST_REGISTER_VENDOR_ID: 101, VENDOR_CODE: '20031tst01' })
+
+      expect(result).toEqual({ VENDOR_CODE: '20031TST01', PRONES_VENDOR_NAME: 'TEST VENDOR' })
+      expect(searchOracle).not.toHaveBeenCalled()
+      const localSql = (search.mock.calls as unknown as [string][]).map(([sql]) => sql).find((sql) => sql.includes('t_trade_ms')) || ''
+      expect(localSql).toContain("RTRIM(I_DL_CD) = '20031TST01'")
+    })
+  })
+
+  test('blocks a code missing from the test table and says it is the test table', async () => {
+    await withPronesSource('LOCAL', async () => {
+      const { verifyVendorCode, searchOracle } = await setup({ localRows: [] })
+
+      await expect(verifyVendorCode({ REQUEST_REGISTER_VENDOR_ID: 101, VENDOR_CODE: '20031TST02' })).rejects.toThrow(
+        'Vendor Code 20031TST02 was not found in the PRONES test table (t_trade_ms).',
+      )
+      expect(searchOracle).not.toHaveBeenCalled()
+    })
+  })
+})
+
+describe('PRONES source switch', () => {
+  test('uses the test table only for PRONES_SOURCE=LOCAL; anything else (or unset) is the real PRONES', async () => {
+    const { isLocalPronesSource, describePronesSource } = await import('./PronesLookup')
+
+    await withPronesSource(undefined, async () => {
+      expect(isLocalPronesSource()).toBe(false)
+      expect(describePronesSource()).toBe('ORACLE (PRONES)')
+    })
+    await withPronesSource(' local ', async () => {
+      expect(isLocalPronesSource()).toBe(true)
+      expect(describePronesSource()).toBe('LOCAL (t_trade_ms test table)')
+    })
+    await withPronesSource('ORACLE', async () => {
+      expect(isLocalPronesSource()).toBe(false)
+    })
   })
 })

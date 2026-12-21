@@ -1,7 +1,8 @@
-import { MySQLExecute, OracleExecute } from '@businessData/dbExecute'
+import { MySQLExecute } from '@businessData/dbExecute'
 import { RowDataPacket } from 'mysql2'
 import { VendorCodeSQL } from '../../sql/common/VendorCodeSQL'
 import { getVendorCodePrefix, isVendorCodeComplete } from '../_request-register/RegisterRequestWorkflowHelper'
+import { findPronesVendorRowByCode, isLocalPronesSource } from './PronesLookup'
 
 export const PRONES_UNAVAILABLE_MESSAGE = 'Cannot verify Vendor Code with PRONES right now. Please try again later.'
 
@@ -13,12 +14,7 @@ export interface VendorCodeVerification {
 
 const findPronesVendor = async (vendorCode: string) => {
   try {
-    const result = await OracleExecute.searchOracle(VendorCodeSQL.getPronesVendorByCode(), 'PRONES', {
-      VENDOR_CODE: vendorCode,
-      VENDOR_CODE_LIKE: vendorCode + '%',
-    })
-
-    return ((result.rows || []) as Record<string, unknown>[])[0] || null
+    return await findPronesVendorRowByCode(vendorCode)
   } catch (error: any) {
     // PRONES is the source of truth Account keys first; if it cannot be reached the code stays unverified, so block.
     console.error('[verifyVendorCode] PRONES lookup failed:', error?.message)
@@ -66,7 +62,11 @@ export const verifyVendorCode = async (dataItem: { REQUEST_REGISTER_VENDOR_ID: u
 
   const pronesVendor = await findPronesVendor(vendorCode)
   if (!pronesVendor) {
-    throw new Error(`Vendor Code ${vendorCode} was not found in PRONES. Please register the vendor in PRONES first.`)
+    throw new Error(
+      isLocalPronesSource()
+        ? `Vendor Code ${vendorCode} was not found in the PRONES test table (t_trade_ms). Add it there first to test.`
+        : `Vendor Code ${vendorCode} was not found in PRONES. Please register the vendor in PRONES first.`,
+    )
   }
 
   return {

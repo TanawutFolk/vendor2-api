@@ -3,6 +3,7 @@ import cors from 'cors'
 import express, { Request, Response } from 'express'
 
 import Routers from './_workspace/Routes'
+import { describePronesSource } from './_workspace/services/Common/PronesLookup'
 import { loadEnvironmentVariables } from './config/env'
 
 import { errorHandler } from './middlewares/errorHandler'
@@ -62,5 +63,6 @@ app.listen(PORT, () => {
   - DB                : ${process.env.DB}
   - DB SCT            : ${process.env.STANDARD_COST_DB}
   - DB Cycle Time     : ${process.env.CYCLE_TIME_DB}
+  - PRONES source     : ${describePronesSource()}
   `)
 })

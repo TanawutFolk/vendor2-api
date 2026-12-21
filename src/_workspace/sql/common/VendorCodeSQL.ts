@@ -89,18 +89,57 @@ export const VendorCodeSQL = {
     return sql
   },
 
-  // PRONES (Oracle): every code that starts with prefix + first letter (e.g. '20030W%'), with the system entry time
-  // so the generator can follow the format Account used last. All trade types are included: their numbers are taken.
+  // PRONES (Oracle): every code that starts with prefix + first letter (e.g. '20030W%'), with the names (to find the
+  // request's vendor by name) and the system entry time. All trade types are included: their numbers are taken.
   getPronesCodesByStart: () => {
     const sql = `
                             SELECT
                                        RTRIM(I_DL_CD) AS VENDOR_CODE
+                                     , RTRIM(I_DL_ARG_DESC) AS VENDOR_NAME
+                                     , RTRIM(I_DL_DESC) AS VENDOR_FULL_NAME
                                      , I_ENTRY_DATE_TIME AS ENTERED_AT
                             FROM
                                        FFT.T_TRADE_MS
                             WHERE
                                        I_DL_CD LIKE :CODE_LIKE
         `
+
+    return sql
+  },
+
+  // PRONES test copy: t_trade_ms in this app's MySQL schema (same columns as FFT.T_TRADE_MS). Used instead of the
+  // two Oracle queries above only when PRONES_SOURCE=LOCAL (test environments); see PronesLookup.
+  getLocalPronesVendorByCode: (dataItem: any) => {
+    let sql = `
+                            SELECT
+                                       RTRIM(I_DL_CD) AS VENDOR_CODE
+                                     , RTRIM(I_DL_ARG_DESC) AS VENDOR_NAME
+                            FROM
+                                       t_trade_ms
+                            WHERE
+                                       RTRIM(I_DL_CD) = 'dataItem.VENDOR_CODE'
+                            LIMIT 1
+        `
+
+    sql = sql.replaceAll('dataItem.VENDOR_CODE', escapeSqlText(dataItem['VENDOR_CODE']))
+
+    return sql
+  },
+
+  getLocalPronesCodesByStart: (dataItem: any) => {
+    let sql = `
+                            SELECT
+                                       RTRIM(I_DL_CD) AS VENDOR_CODE
+                                     , RTRIM(I_DL_ARG_DESC) AS VENDOR_NAME
+                                     , RTRIM(I_DL_DESC) AS VENDOR_FULL_NAME
+                                     , I_ENTRY_DATE_TIME AS ENTERED_AT
+                            FROM
+                                       t_trade_ms
+                            WHERE
+                                       I_DL_CD LIKE 'dataItem.CODE_LIKE'
+        `
+
+    sql = sql.replaceAll('dataItem.CODE_LIKE', escapeSqlText(dataItem['CODE_LIKE']))
 
     return sql
   },
