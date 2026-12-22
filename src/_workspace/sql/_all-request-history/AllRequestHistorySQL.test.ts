@@ -45,6 +45,9 @@ describe('AllRequestHistorySQL', () => {
     const sql = await AllRequestHistorySQL.getById({ REQUEST_REGISTER_VENDOR_ID: 123 })
 
     expect(sql).toContain('rr.REQUEST_REGISTER_VENDOR_ID = 123')
+    // PO PIC name for the Request Details modal, from the same person table as the requester.
+    expect(sql).toContain('AS ASSIGN_TO_NAME')
+    expect(sql).toMatch(/LEFT JOIN\s+\S+ pic ON pic\.EMPCODE = rr\.ASSIGN_TO/)
     expect(sql).toContain('AS CONTACTS')
     expect(sql).toContain('AS PRODUCTS')
     expect(sql).toContain('WORKFLOW_STEP_MASTER_ID')

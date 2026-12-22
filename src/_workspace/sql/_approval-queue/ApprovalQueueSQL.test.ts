@@ -218,6 +218,9 @@ describe('ApprovalQueueSQL reassignment statements', () => {
     expect(sql).toContain('ral.INUSE = 1')
     expect(sql).toContain('rr.REQUEST_BY_EMPLOYEECODE')
     expect(sql).toContain('AS REQUEST_BY_EMPLOYEE')
+    // PO PIC name for the Request Details modal, from the same person table as the requester.
+    expect(sql).toContain('AS ASSIGN_TO_NAME')
+    expect(sql).toMatch(/LEFT JOIN\s+\S+ pic ON pic\.EMPCODE = rr\.ASSIGN_TO/)
     expect(sql).not.toContain('rr0.')
     expect(sql).not.toContain('dataItem.')
   })

@@ -25,6 +25,7 @@ export const AllRequestHistoryDetailSQL = {
                                      , dataItem.LATEST_APPROVAL_DATE_SQL AS APPROVE_DATE
                                      , rr.APPROVED_VENDOR_CODE AS VENDOR_CODE
                                      , rr.ASSIGN_TO
+                                     , TRIM(CONCAT_WS(' ', pic.EMPNAME, pic.EMPSURNAME)) AS ASSIGN_TO_NAME
                                      , rr.PIC_EMAIL
                                      , dataItem.PRIMARY_VENDOR_CONTACT_ID_SQL AS VENDOR_CONTACTS_ID
                                      , rr.REQUEST_BY_EMPLOYEECODE
@@ -261,6 +262,8 @@ export const AllRequestHistoryDetailSQL = {
                                        info_business_category vt ON vt.BUSINESS_CATEGORY_ID = v.BUSINESS_CATEGORY_ID
                                             LEFT JOIN
                                        dataItem.MEMBER_TABLE m ON m.EMPCODE = rr.REQUEST_BY_EMPLOYEECODE
+                                            LEFT JOIN
+                                       dataItem.MEMBER_TABLE pic ON pic.EMPCODE = rr.ASSIGN_TO
                             WHERE
                                        rr.REQUEST_REGISTER_VENDOR_ID = dataItem.REQUEST_REGISTER_VENDOR_ID
                                        AND rr.INUSE = 1
