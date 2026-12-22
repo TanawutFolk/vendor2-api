@@ -95,6 +95,9 @@ export const prepareApprovalQueueSearchData = (dataItem: any) => {
     .replace(/^WHERE\s+/i, '')
   const manualFilters: string[] = []
   const actorFilters: string[] = []
+  // Supplier List Admin (set by the service): no "own work only" filter. An approval page still lists
+  // only requests that reached its step; a page without a step filter (Request Register) lists all.
+  const isAdminView = dataItem.IS_ADMIN_VIEW === true
 
   if (dataItem.APPROVER_EMPCODE) {
     const queueWorkflowStepTypeId = toPositiveInteger(dataItem.QUEUE_WORKFLOW_STEP_TYPE_ID)
@@ -109,15 +112,18 @@ export const prepareApprovalQueueSearchData = (dataItem: any) => {
       QUEUE_WORKFLOW_STEP_TYPE_ID: queueWorkflowStepTypeId,
       QUEUE_WORKFLOW_STEP_MASTER_ID: queueWorkflowStepMasterId,
     })
-    actorFilters.push(
-      ApprovalQueueSearchSQL.approvalActorFilter({
-        APPROVER_EMPCODE: dataItem.APPROVER_EMPCODE,
-        QUEUE_STEP_CONDITION: queueStepCondition,
-      }),
-    )
+    if (!isAdminView || queueStepCondition) {
+      actorFilters.push(
+        ApprovalQueueSearchSQL.approvalActorFilter({
+          APPROVER_EMPCODE: dataItem.APPROVER_EMPCODE,
+          QUEUE_STEP_CONDITION: queueStepCondition,
+          ANY_APPROVER: isAdminView,
+        }),
+      )
+    }
   }
 
-  if (dataItem.ASSIGN_TO) {
+  if (dataItem.ASSIGN_TO && !isAdminView) {
     actorFilters.push(ApprovalQueueSearchSQL.assignedPicFilter(dataItem))
   }
   if (actorFilters.length > 0) manualFilters.push('(' + actorFilters.join(' OR ') + ')')

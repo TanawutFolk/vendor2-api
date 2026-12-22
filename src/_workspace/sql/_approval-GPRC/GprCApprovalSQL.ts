@@ -661,8 +661,11 @@ export const GprCApprovalSQL = {
   },
 
   getQueueByApproverPaginated: (dataItem: any) => {
+    const ownStep = 't.APPROVER_EMPCODE = \'dataItem.APPROVER_EMPCODE\''
     const conditions = [
-      't.APPROVER_EMPCODE = \'dataItem.APPROVER_EMPCODE\'',
+      dataItem.IS_ADMIN_VIEW === true
+        ? '(' + ownStep + ' OR t.M_APPROVAL_STEP_STATUS_ID = ' + APPROVAL_STEP_STATUS_ID_SQL.IN_PROGRESS + ')'
+        : ownStep,
       ...GprCApprovalSQL.buildKeywordConditions(dataItem, {
         request_number: ['t.REQUEST_NUMBER', 'CAST(t.REQUEST_REGISTER_VENDOR_ID AS CHAR)'],
         vendor_name: ['t.COMPANY_NAME'],

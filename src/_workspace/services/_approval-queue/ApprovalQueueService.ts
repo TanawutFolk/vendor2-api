@@ -28,6 +28,8 @@ import { GprCApprovalService } from '../_approval-GPRC/GprCApprovalService'
 import { isTaskManagerReassignable } from '../_task-manager/TaskManagerRules'
 import { prepareApprovalQueueSearchData } from './ApprovalQueueSearchData'
 import { findUnreachableWaitingSteps, loadWorkflowEdges } from './WorkflowReachability'
+import { isSupplierListAdmin } from '../Common/SupplierAdmin'
+import { RequestRegisterPageSQL } from '../../sql/_request-register/RequestRegisterPageSQL'
 import {
   getApprovalStepStatusIdentity,
   getRequestStateIdentity,
@@ -1224,8 +1226,113 @@ const queuePostCommitTasks = (tasks: PostCommitTask[], requestId: number) => {
   void runPostCommitTasks(tasks, requestId)
 }
 
+// Steps a Supplier List Admin may hand to anyone: PO PIC steps (moves ASSIGN_TO) and approver / Account steps
+// (moves the step's approver). Requester-owned steps (Issue GPR C has its own GPR C approvers) are excluded.
+const ADMIN_REASSIGNABLE_ACTOR_TYPES = ['APPROVER', 'ACCOUNT']
+
+const reassignCurrentStepAsAdmin = async (input: { requestId: number; toEmpCode: string; reason: string; updateBy: string }) => {
+  const { requestId, reason, updateBy } = input
+  const targetEmpCode = input.toEmpCode.toUpperCase()
+  const [approvalStep, requestState] = await Promise.all([getApprovalStepStatusIdentity(), getRequestStateIdentity()])
+  const requestSql = await ApprovalQueueSQL.getById({
+    REQUEST_REGISTER_VENDOR_ID: requestId,
+    M_APPROVAL_STEP_IN_PROGRESS_STATUS_ID: approvalStep.inProgress,
+  })
+  const requestRes = (await MySQLExecute.search(requestSql)) as RowDataPacket[]
+  const request = requestRes[0] ? normalizeRequestRecord(requestRes[0]) : null
+  if (!request) throw new Error('Request not found')
+
+  const stepsSql = await ApprovalQueueSQL.getApprovalSteps({ REQUEST_REGISTER_VENDOR_ID: requestId })
+  const steps = ((await MySQLExecute.search(stepsSql)) as ApprovalStep[]).map(normalizeApprovalStep)
+  const currentStep = steps.find((step) => step.step_id === request.current_step_id && step.approval_step_status_id === approvalStep.inProgress)
+  if (!currentStep || !isTaskManagerReassignable(request.request_state_id, requestState.inProgress, true)) {
+    throw new Error('Only requests with an active workflow step can be reassigned')
+  }
+
+  const isPicOwned = isPicStep(currentStep)
+  const actorType = String(currentStep.actor_type || '').trim().toUpperCase()
+  const stepName = currentStep.DESCRIPTION || currentStep.step_code || 'current step'
+  if (!isPicOwned && !ADMIN_REASSIGNABLE_ACTOR_TYPES.includes(actorType)) {
+    throw new Error(`The current step "${stepName}" cannot be reassigned. Only PO PIC, approver and Account steps can.`)
+  }
+
+  // Anyone in the person directory, not only members of the step's approval group.
+  const memberSql = await RequestRegisterPageSQL.getMemberByEmpCode({ EMPCODE: targetEmpCode })
+  const member = ((await MySQLExecute.search(memberSql)) as RowDataPacket[])[0]
+  if (!member) throw new Error(`Employee code not found in PERSON directory: ${targetEmpCode}`)
+  const targetEmail = String(member.EMPEMAIL ?? member.empEmail ?? '').trim()
+  if (!targetEmail) throw new Error(`Employee code has no email in PERSON directory: ${targetEmpCode}`)
+
+  const fromEmpCode = String((isPicOwned ? request.assign_to : currentStep.approver_id) || '').trim()
+  if (fromEmpCode.toUpperCase() === targetEmpCode) throw new Error('The selected employee is already assigned to this step')
+
+  const isOversea = normalizeText(request.vendor_region) === 'oversea'
+  const picGroupCode = isOversea ? GROUP_CODE.OVERSEA_PO_PIC : GROUP_CODE.LOCAL_PO_PIC
+  const groupCode = String(currentStep.group_code || '').trim().toUpperCase() || (isPicOwned ? picGroupCode : '-')
+
+  const sqlList = [
+    isPicOwned
+      ? await ApprovalQueueSQL.updateRequestPicAssignee({
+          REQUEST_REGISTER_VENDOR_ID: requestId,
+          ASSIGN_TO: targetEmpCode,
+          PIC_EMAIL: targetEmail,
+          UPDATE_BY: updateBy,
+        })
+      : await ApprovalQueueSQL.updateApprovalStepApprover({
+          REQUEST_APPROVAL_STEP_ID: currentStep.step_id,
+          APPROVER_EMPCODE: targetEmpCode,
+          ASSIGNMENT_MODE: 'MANUAL',
+          UPDATE_BY: updateBy,
+        }),
+    await ApprovalQueueSQL.insertAssignmentHistory({
+      REQUEST_REGISTER_VENDOR_ID: requestId,
+      REQUEST_APPROVAL_STEP_ID: currentStep.step_id,
+      SCOPE: isPicOwned ? 'REQUEST_PIC' : 'CURRENT_STEP',
+      STEP_CODE: currentStep.step_code || '-',
+      GROUP_CODE: groupCode,
+      FROM_EMPCODE: fromEmpCode,
+      TO_EMPCODE: targetEmpCode,
+      REASON: reason,
+      DESCRIPTION: 'Reassigned by Supplier List Admin',
+      CHANGED_BY: updateBy,
+      CREATE_BY: updateBy,
+      UPDATE_BY: updateBy,
+    }),
+    await ApprovalQueueSQL.createApprovalLog({
+      REQUEST_REGISTER_VENDOR_ID: requestId,
+      REQUEST_APPROVAL_STEP_ID: currentStep.step_id,
+      ACTION_BY: updateBy,
+      ACTION_TYPE: isPicOwned ? 'reassigned_pic' : 'reassigned',
+      REMARK: `${fromEmpCode || '-'} -> ${targetEmpCode}: ${reason}`,
+    }),
+  ]
+
+  const guardSql = await ApprovalQueueSQL.acquireWorkflowLock({
+    REQUEST_REGISTER_VENDOR_ID: requestId,
+    CURRENT_TASK_ID: currentStep.step_id,
+    LOCK_VERSION: request.lock_version,
+    M_REQUEST_IN_PROGRESS_STATE_ID: requestState.inProgress,
+    UPDATE_BY: updateBy,
+  })
+  const resultData = await MySQLExecute.executeGuardedList(guardSql, sqlList)
+  return {
+    Status: true,
+    Message: `"${stepName}" reassigned to ${targetEmpCode}`,
+    ResultOnDb: resultData,
+    MethodOnDb: 'Reassign Request Success',
+    TotalCountOnDb: sqlList.length,
+  }
+}
+
 export const ApprovalQueueService = {
+  getAdminStatus: async (dataItem: ServicePayload) => ({
+    IS_ADMIN: await isSupplierListAdmin(dataItem.EMPCODE, dataItem.SELECTED_USER_GROUP),
+  }),
+
   getAllRequests: async (dataItem: ServicePayload, _sqlWhere: string = '') => {
+    // Supplier List Admin (member of the admin group, with it selected) sees every request; everyone else only their own work.
+    const actorEmpCode = String(dataItem.APPROVER_EMPCODE || dataItem.ASSIGN_TO || '').trim()
+    dataItem.IS_ADMIN_VIEW = actorEmpCode ? await isSupplierListAdmin(actorEmpCode, dataItem.SELECTED_USER_GROUP) : false
     prepareApprovalQueueSearchData(dataItem)
     const sqlArray = await ApprovalQueueSQL.getAllRequests(dataItem)
     const result = (await MySQLExecute.searchList(sqlArray)) as RowDataPacket[][]
@@ -1405,9 +1512,14 @@ export const ApprovalQueueService = {
       const reason = String(dataItem.REASON || '').trim()
 
       if (!requestId) throw new Error('Missing request_id')
-      if (scope !== 'REQUEST_PIC') throw new Error('Task Manager can only reassign PO PIC')
+      if (scope !== 'REQUEST_PIC' && scope !== 'CURRENT_STEP') throw new Error('Task Manager can only reassign PO PIC')
       if (!toEmpCode) throw new Error('Missing to_empcode')
       if (!reason) throw new Error('Reassignment reason is required')
+
+      if (scope === 'CURRENT_STEP') {
+        if (!(await isSupplierListAdmin(updateBy, dataItem.SELECTED_USER_GROUP))) throw new Error('Only Supplier List Admin can reassign the current step to anyone')
+        return await reassignCurrentStepAsAdmin({ requestId, toEmpCode, reason, updateBy: String(updateBy) })
+      }
 
       const [approvalStep, requestState] = await Promise.all([getApprovalStepStatusIdentity(), getRequestStateIdentity()])
       const requestSql = await ApprovalQueueSQL.getById({

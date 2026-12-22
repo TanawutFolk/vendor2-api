@@ -1,4 +1,5 @@
 import { ApprovalQueueModel } from '@src/_workspace/models/_approval-queue/ApprovalQueueModel'
+import { readSelectedUserGroup, SELECTED_USER_GROUP_HEADER } from '@src/_workspace/services/Common/SupplierAdmin'
 import { ResponseI } from '@src/types/ResponseI'
 import { Request, Response } from 'express'
 
@@ -47,7 +48,10 @@ export const ApprovalQueueController = {
     const dataItem = !req.body || Object.entries(req.body).length === 0 ? req.query : req.body
 
     try {
-      const { data, totalCount } = await ApprovalQueueModel.getAllRequests(dataItem)
+      const { data, totalCount } = await ApprovalQueueModel.getAllRequests({
+        ...dataItem,
+        SELECTED_USER_GROUP: readSelectedUserGroup(req.headers[SELECTED_USER_GROUP_HEADER]),
+      })
       res.status(200).json({
         Status: true,
         ResultOnDb: data,
@@ -143,6 +147,33 @@ export const ApprovalQueueController = {
     }
   },
 
+  // Admin view on? Member of the Supplier List Admin group AND that group selected in the web picker (header).
+  adminStatus: async (req: Request, res: Response) => {
+    const dataItem = !req.body || Object.entries(req.body).length === 0 ? req.query : req.body
+
+    try {
+      const result = await ApprovalQueueModel.getAdminStatus({
+        EMPCODE: String(dataItem.EMPCODE || '').trim(),
+        SELECTED_USER_GROUP: readSelectedUserGroup(req.headers[SELECTED_USER_GROUP_HEADER]),
+      })
+      res.status(200).json({
+        Status: true,
+        ResultOnDb: result,
+        TotalCountOnDb: 1,
+        MethodOnDb: 'Get Admin Status',
+        Message: 'Success',
+      } as ResponseI)
+    } catch (error: any) {
+      res.status(200).json({
+        Status: false,
+        ResultOnDb: { IS_ADMIN: false },
+        TotalCountOnDb: 0,
+        MethodOnDb: 'Get Admin Status',
+        Message: error?.message || 'Failed to get admin status',
+      } as ResponseI)
+    }
+  },
+
   reassign: async (req: Request, res: Response) => {
     let dataItem
 
@@ -171,6 +202,7 @@ export const ApprovalQueueController = {
         TO_EMPCODE: dataItem.TO_EMPCODE || '',
         REASON: dataItem.REASON || '',
         UPDATE_BY: dataItem.UPDATE_BY || 'SYSTEM',
+        SELECTED_USER_GROUP: readSelectedUserGroup(req.headers[SELECTED_USER_GROUP_HEADER]),
       })
 
       res.status(200).json(result as ResponseI)

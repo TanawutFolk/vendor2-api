@@ -30,6 +30,12 @@ export const TaskManagerSQL = {
                         ELSE 'LOCAL_PO_PIC'
                     END AS CURRENT_GROUP_NAME,
                     IFNULL(rr.ASSIGN_TO, '-') AS CURRENT_OWNER_EMPCODE,
+                    UPPER(IFNULL(wsm.ACTOR_TYPE, '')) AS CURRENT_STEP_ACTOR_TYPE,
+                    CASE
+                        WHEN UPPER(IFNULL(wsm.ACTOR_TYPE, '')) = 'PIC' THEN IFNULL(rr.ASSIGN_TO, '-')
+                        ELSE IFNULL(NULLIF(ras.APPROVER_EMPCODE, ''), '-')
+                    END AS CURRENT_HOLDER_EMPCODE,
+                    ras.ASSIGNED_DATE AS CURRENT_STEP_ASSIGNED_DATE,
                     'REQUEST_PIC' AS ASSIGNMENT_SCOPE,
                     CASE WHEN a_pic.APPROVAL_GROUP_MEMBER_ID IS NOT NULL THEN 1 ELSE 0 END AS CURRENT_OWNER_ACTIVE,
                     CASE

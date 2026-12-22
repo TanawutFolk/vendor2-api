@@ -1,4 +1,5 @@
 import { GprCApprovalModel } from '@src/_workspace/models/_approval-GPRC/GprCApprovalModel'
+import { readSelectedUserGroup, SELECTED_USER_GROUP_HEADER } from '@src/_workspace/services/Common/SupplierAdmin'
 import { ResponseI } from '@src/types/ResponseI'
 import { Request, Response } from 'express'
 
@@ -163,6 +164,7 @@ export const GprCApprovalController = {
       const result = await GprCApprovalModel.gprCQueue({
         ...dataItem,
         APPROVER_EMPCODE: approver_empcode,
+        SELECTED_USER_GROUP: readSelectedUserGroup(req.headers[SELECTED_USER_GROUP_HEADER]),
       })
       res.status(200).json(result as ResponseI)
     } catch (error: any) {

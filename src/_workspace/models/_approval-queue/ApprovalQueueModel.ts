@@ -6,4 +6,5 @@ export const ApprovalQueueModel = {
   updateStatus: async (dataItem: any) => ApprovalQueueService.updateStatus(dataItem),
   getStatusOptions: async (dataItem: any = {}) => ApprovalQueueService.getStatusOptions(dataItem),
   reassignAssignment: async (dataItem: any) => ApprovalQueueService.reassignAssignment(dataItem),
+  getAdminStatus: async (dataItem: any) => ApprovalQueueService.getAdminStatus(dataItem),
 }

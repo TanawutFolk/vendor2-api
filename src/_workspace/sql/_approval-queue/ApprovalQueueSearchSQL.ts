@@ -41,7 +41,7 @@ export const ApprovalQueueSearchSQL = {
         INNER JOIN m_request_status mrs
           ON mrs.M_REQUEST_STATUS_ID = wsm.M_REQUEST_STATUS_ID
         WHERE ras.REQUEST_REGISTER_VENDOR_ID = rr.REQUEST_REGISTER_VENDOR_ID
-          AND ras.APPROVER_EMPCODE = 'dataItem.APPROVER_EMPCODE'
+          dataItem.APPROVER_CONDITION
           AND ras.M_APPROVAL_STEP_STATUS_ID IN (
             dataItem.IN_PROGRESS_STATUS_ID,
             dataItem.APPROVED_STATUS_ID,
@@ -52,9 +52,12 @@ export const ApprovalQueueSearchSQL = {
       )
     `
 
+    // ANY_APPROVER (Supplier List Admin): any approver's step counts, not only the caller's.
     sql = sql.replaceAll(
-      'dataItem.APPROVER_EMPCODE',
-      escapeSqlText(dataItem.APPROVER_EMPCODE),
+      'dataItem.APPROVER_CONDITION',
+      dataItem.ANY_APPROVER
+        ? ''
+        : "AND ras.APPROVER_EMPCODE = '" + escapeSqlText(dataItem.APPROVER_EMPCODE) + "'",
     )
     sql = sql.replaceAll(
       'dataItem.IN_PROGRESS_STATUS_ID',

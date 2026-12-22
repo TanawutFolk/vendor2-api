@@ -24,6 +24,7 @@ import { buildGprCBaseMailData as buildBaseMailData } from './GprCApprovalMailDa
 import { buildVendorSystemUrl } from '@utils/VendorSystemUrl'
 import { GROUP_CODE, mergeUniqueEmails, normalizeEmail } from '../_request-register/RegisterRequestWorkflowHelper'
 import { findUnreachableWaitingSteps, loadWorkflowEdges } from '../_approval-queue/WorkflowReachability'
+import { isSupplierListAdmin } from '../Common/SupplierAdmin'
 
 const getGprCMainWorkflowIdentity = async (workflowDefinitionId?: number) => {
   const [workflowStep, approvalStep, requestState, requestStatus] = await Promise.all([
@@ -981,6 +982,8 @@ export const GprCApprovalService = {
       const [countSql, dataSql] = GprCApprovalSQL.getQueueByApproverPaginated({
         ...dataItem,
         APPROVER_EMPCODE: approverEmpcode,
+        // Supplier List Admin also sees every GPR C step that is waiting for someone.
+        IS_ADMIN_VIEW: await isSupplierListAdmin(approverEmpcode, dataItem.SELECTED_USER_GROUP),
       })
       const totalCountRows = (await MySQLExecute.search(countSql)) as RowDataPacket[]
       const rows = (await MySQLExecute.search(dataSql)) as RowDataPacket[]

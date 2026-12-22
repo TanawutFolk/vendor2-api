@@ -8,6 +8,7 @@ approvalQueueRoutes.post('/searchRequest', ApprovalQueueController.getAll)
 approvalQueueRoutes.post('/updateStatus', ApprovalQueueController.updateStatus)
 approvalQueueRoutes.post('/getStatusOptions', ApprovalQueueController.getStatusOptions)
 approvalQueueRoutes.post('/reassign', ApprovalQueueController.reassign)
+approvalQueueRoutes.post('/adminStatus', ApprovalQueueController.adminStatus)
 
 // Compatibility alias for the previous plural route name.
 approvalQueueRoutes.post('/getRequestDetails', ApprovalQueueController.getById)
